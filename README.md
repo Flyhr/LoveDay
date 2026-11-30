@@ -1,0 +1,32 @@
+# LoveDay
+
+LoveDay 是一个私人多媒体日记应用，支持个人日记和情侣日记。用户通过邮箱验证码注册、用密码登录，按日期回顾文字、图片、视频、录音和常见文件。编辑器支持语音转正文。首版优先交付 Android。
+
+## 当前状态
+
+- R0.1 计划与契约基线已完成，尚未开始应用实现。
+- M0 待办包括冻结范围与契约、锁定依赖版本和验证本地开发环境。M1–M2 完成从注册到文字日记及日历的垂直切片。
+- 开发计划、评审与归档文档保留在本地 `docs/`，不随仓库提交；仓库中的说明文档只有本文件和 [STRUCTURE.md](STRUCTURE.md)。
+
+## 技术栈
+
+- 服务端：Node.js 24 LTS、NestJS 11、PostgreSQL 16、Redis 7、S3 兼容存储
+- 客户端：Flutter、riverpod、drift、dio、go_router
+- 基础设施：Docker Compose、Caddy
+- 契约：OpenAPI 3.1
+
+具体版本、兼容性基线与变更规则见本地 `docs/devpack_R0.1_rebuilt/DECISIONS.md`（不提交）。
+
+## 契约文件
+
+- [openapi.yaml](openapi.yaml)：HTTP 接口机器契约
+- [schema.sql](schema.sql)：数据库初始 DDL
+- [contracts/error-codes.yaml](contracts/error-codes.yaml)：错误码单一来源
+
+## 范围
+
+首版支持本人访问个人日记和经双方确认后访问情侣日记。公开分享、社交、后台管理、支付、会员和 AI 分析不在首版范围。首轮采用 Android APK 侧载，账号删除、导出和隐私说明通过验收后开放注册。
+
+## 目录
+
+见 [STRUCTURE.md](STRUCTURE.md)。

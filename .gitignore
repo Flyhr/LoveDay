@@ -1,0 +1,38 @@
+# Local scratch and secrets
+/.tmp/
+tmp/
+.env
+.env.*
+!.env.example
+
+# Local verification material and development-plan docs (not committed)
+/test/local/
+/docs/
+
+# Node / TypeScript
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.iml
+
+# Android
+**/android/.gradle/
+**/android/local.properties
+**/android/key.properties
+*.jks
+*.keystore
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

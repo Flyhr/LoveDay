@@ -1,0 +1,2473 @@
+openapi: 3.1.0
+info:
+  title: LoveDay API
+  version: 0.1.0
+  description: R0.1 接口设计基线，服务待实现。
+servers:
+- url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: 检查应用存活。
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /health/ready:
+    get:
+      operationId: readiness
+      summary: 检查数据库、Redis 与对象存储就绪。
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: SERVICE_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+  /auth/codes:
+    post:
+      operationId: sendCode
+      summary: 发送注册或重置验证码；无论账号是否存在均返回202；challengeId 为随机标识。
+      security: []
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeSent'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '503':
+          description: SERVICE_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodeRequest'
+  /auth/register:
+    post:
+      operationId: register
+      summary: 验证 challenge 与邮箱、用途、有效期；原子消费验证码并创建账号；成功签发会话。
+      security: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: VALIDATION_ERROR / INVALID_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: EMAIL_TAKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Register'
+  /auth/login:
+    post:
+      operationId: login
+      summary: 验证密码，签发 access/refresh；错误统一401。
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: INVALID_CREDENTIALS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+  /auth/refresh:
+    post:
+      operationId: refresh
+      summary: 原子轮换 refresh token；检测重放时撤销 family；不延长30天绝对期限。
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: INVALID_REFRESH_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refresh'
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: 撤销当前 sid 会话；清理缓存；重复调用已撤销 token 返回401。
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: Success
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/password/reset:
+    post:
+      operationId: resetPassword
+      summary: 验证 RESET_PASSWORD 验证码，更新密码并撤销全部会话。
+      security: []
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: VALIDATION_ERROR / INVALID_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+  /me:
+    get:
+      operationId: getMe
+      summary: 获取当前用户资料。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      operationId: updateMe
+      summary: 更新昵称，不允许修改邮箱或 owner。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUser'
+  /me/deletion-codes:
+    post:
+      operationId: sendAccountDeletionCode
+      summary: 向当前用户的已验证邮箱发送注销验证码。
+      security:
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeSent'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: SERVICE_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+  /me/deletion-requests:
+    post:
+      operationId: requestAccountDeletion
+      summary: 验证注销验证码，禁用账号及撤销会话，归档情侣日记本并移除系统账号标识，后台清理其余数据。
+      security:
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Success
+        '400':
+          description: VALIDATION_ERROR / INVALID_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteAccount'
+  /me/exports:
+    post:
+      operationId: requestAccountExport
+      summary: 创建账号导出任务，覆盖发起时当前可读的日记和附件。
+      security:
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountExport'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+  /me/exports/{id}:
+    get:
+      operationId: getAccountExport
+      summary: 查询本人的导出任务状态。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountExport'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /me/exports/{id}/download:
+    get:
+      operationId: downloadAccountExport
+      summary: 重新核验导出包和包含内容的访问权限，为有效的已完成导出签发下载 URL。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Download'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /notebooks:
+    get:
+      operationId: listNotebooks
+      summary: 分页列出当前用户的个人、活跃情侣和已归档情侣日记本。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotebookPage'
+        '400':
+          description: VALIDATION_ERROR / INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 1024
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+  /notebooks/{id}/archive:
+    post:
+      operationId: archiveNotebook
+      summary: 任一成员可解绑，原情侣日记本对保留成员只读。重复解绑返回当前归档状态。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notebook'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+  /couple/invitations:
+    post:
+      operationId: createCoupleInvitation
+      summary: 生成一次性邀请凭证，可作为邀请码或放入邀请链接。
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoupleInvitation'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+  /couple/invitations/accept:
+    post:
+      operationId: acceptCoupleInvitation
+      summary: 另一账号确认邀请后原子消费凭证并创建新的情侣日记本。
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notebook'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptCoupleInvitation'
+  /entries:
+    post:
+      operationId: createEntry
+      summary: 在可写日记本新增日记，正文非空或至少一个 READY 附件。同一请求复用幂等键。
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - &id003
+        name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryCreate'
+    get:
+      operationId: listEntries
+      summary: 列出所选日记本当前可读的未删除日记，按记录日期和 ID 倒序。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryPage'
+        '400':
+          description: VALIDATION_ERROR / INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: notebookId
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        required: false
+        schema: &id001
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema: *id001
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 1024
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+  /entries/deleted:
+    get:
+      operationId: listDeletedEntries
+      summary: 列出本人在可写日记本中可恢复的日记，按删除时间和 ID 倒序。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedEntryPage'
+        '400':
+          description: VALIDATION_ERROR / INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: notebookId
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 1024
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+  /entries/{id}:
+    get:
+      operationId: getEntry
+      summary: 获取当前用户有权读取的未删除日记。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - &id002
+        name: id
+        in: path
+        required: true
+        schema: &id004
+          type: string
+          format: uuid
+    put:
+      operationId: updateEntry
+      summary: 仅作者可在可写日记本替换内容。按版本校验，事务内更新所选日记本的 READY 附件引用。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: VERSION_CONFLICT / MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+      - *id003
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryUpdate'
+    delete:
+      operationId: deleteEntry
+      summary: 仅作者可在可写日记本按版本软删除日记。墓碑期保留附件、对象及配额，30 天后清理。
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: VERSION_CONFLICT / IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+      - name: version
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - *id003
+  /entries/{id}/restore:
+    post:
+      operationId: restoreEntry
+      summary: 仅作者可按版本恢复可写日记本中未到期的墓碑。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ENTRY_NOT_DELETED / VERSION_CONFLICT / IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: PURGE_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: version
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+      - *id002
+  /calendar:
+    get:
+      operationId: getCalendar
+      summary: 统计所选日记本的未删除日记，返回指定月份的非零日期。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Calendar'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: notebookId
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: month
+        in: query
+        required: true
+        schema: &id012
+          type: string
+          pattern: ^\d{4}-(0[1-9]|1[0-2])$
+  /media:
+    post:
+      operationId: initMedia
+      summary: 在可写日记本预留上传人配额，签发 15 分钟的 PUT URL。
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaUpload'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: FILE_TOO_LARGE / QUOTA_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: UNSUPPORTED_MEDIA_TYPE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id003
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaInit'
+  /media/{id}/complete:
+    post:
+      operationId: completeMedia
+      summary: 由上传人在可写日记本确认上传，核对大小、声明类型和校验和，再由后台检查实际内容。
+      security:
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: MEDIA_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: FILE_TOO_LARGE / QUOTA_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+  /media/{id}:
+    get:
+      operationId: getMedia
+      summary: 上传人可查询待绑定媒体。已绑定媒体的查询沿用可读日记的权限。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+    delete:
+      operationId: deleteMedia
+      summary: 上传人可取消或删除可写日记本中的未引用媒体。已引用媒体返回 409。
+      security:
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: MEDIA_IN_USE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+  /media/{id}/download:
+    get:
+      operationId: downloadMedia
+      summary: 对当前有权读取的 READY 媒体签发 5 分钟下载 URL。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Download'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: MEDIA_NOT_READY
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        details:
+          description: 可选的安全结构化错误详情。 REST 响应不得包含内部异常。
+        code:
+          type: string
+          enum:
+          - VALIDATION_ERROR
+          - INVALID_CODE
+          - EMAIL_TAKEN
+          - INVALID_CREDENTIALS
+          - INVALID_REFRESH_TOKEN
+          - UNAUTHENTICATED
+          - NOT_FOUND
+          - VERSION_CONFLICT
+          - MEDIA_NOT_READY
+          - MEDIA_IN_USE
+          - MEDIA_STATE_CONFLICT
+          - IDEMPOTENCY_CONFLICT
+          - FILE_TOO_LARGE
+          - QUOTA_EXCEEDED
+          - UNSUPPORTED_MEDIA_TYPE
+          - INVALID_CURSOR
+          - ENTRY_NOT_DELETED
+          - PURGE_EXPIRED
+          - RATE_LIMITED
+          - INTERNAL_ERROR
+          - SERVICE_UNAVAILABLE
+        message:
+          type: string
+        requestId:
+          type: string
+      required:
+      - code
+      - message
+      - requestId
+      additionalProperties: false
+    CodeRequest:
+      type: object
+      properties:
+        email: &id005
+          type: string
+          format: email
+          maxLength: 254
+        purpose:
+          type: string
+          enum:
+          - REGISTER
+          - RESET_PASSWORD
+      required:
+      - email
+      - purpose
+      additionalProperties: false
+    CodeSent:
+      type: object
+      properties:
+        challengeId: *id004
+        expiresIn:
+          type: integer
+          const: 600
+      required:
+      - challengeId
+      - expiresIn
+      additionalProperties: false
+    Register:
+      type: object
+      properties:
+        email: *id005
+        password: &id006
+          type: string
+          minLength: 10
+          maxLength: 128
+          format: password
+        challengeId: *id004
+        code: &id007
+          type: string
+          pattern: ^[0-9]{6}$
+      required:
+      - email
+      - password
+      - challengeId
+      - code
+      additionalProperties: false
+    Login:
+      type: object
+      properties:
+        email: *id005
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+          format: password
+      required:
+      - email
+      - password
+      additionalProperties: false
+    Refresh:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          minLength: 32
+          maxLength: 512
+      required:
+      - refreshToken
+      additionalProperties: false
+    ResetPassword:
+      type: object
+      properties:
+        email: *id005
+        newPassword: *id006
+        challengeId: *id004
+        code: *id007
+      required:
+      - email
+      - newPassword
+      - challengeId
+      - code
+      additionalProperties: false
+    TokenPair:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          const: 900
+      required:
+      - accessToken
+      - refreshToken
+      - tokenType
+      - expiresIn
+      additionalProperties: false
+    User:
+      type: object
+      properties:
+        id: *id004
+        email: *id005
+        displayName:
+          type: string
+          maxLength: 80
+        createdAt: &id011
+          type: string
+          format: date-time
+      required:
+      - id
+      - email
+      - displayName
+      - createdAt
+      additionalProperties: false
+    UpdateUser:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 80
+      required:
+      - displayName
+      additionalProperties: false
+    EntryCreate:
+      type: object
+      properties:
+        notebookId:
+          type: string
+          format: uuid
+        recordDate: *id001
+        title: &id008
+          type: string
+          maxLength: 120
+        body: &id009
+          type: string
+          maxLength: 20000
+        mediaIds: &id010
+          type: array
+          items: *id004
+          maxItems: 20
+          uniqueItems: true
+      required:
+      - notebookId
+      - recordDate
+      - title
+      - body
+      - mediaIds
+      additionalProperties: false
+    EntryUpdate:
+      type: object
+      properties:
+        recordDate: *id001
+        title: *id008
+        body: *id009
+        mediaIds: *id010
+        version:
+          type: integer
+          minimum: 1
+      required:
+      - recordDate
+      - title
+      - body
+      - mediaIds
+      - version
+      additionalProperties: false
+    MediaSummary:
+      type: object
+      properties:
+        id: *id004
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - AUDIO
+          - VIDEO
+          - FILE
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 209715200
+        displayName: &attachmentDisplayName
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 255
+          description: FILE 的显示文件名。其他类型返回 null。
+        width:
+          type:
+          - integer
+          - 'null'
+        height:
+          type:
+          - integer
+          - 'null'
+        durationMs:
+          type:
+          - integer
+          - 'null'
+        thumbnailUrl:
+          type:
+          - string
+          - 'null'
+          format: uri
+        thumbStatus:
+          type: string
+          enum:
+          - PENDING
+          - READY
+          - FAILED
+          - NOT_APPLICABLE
+      required:
+      - id
+      - kind
+      - mimeType
+      - sizeBytes
+      - displayName
+      - width
+      - height
+      - durationMs
+      - thumbnailUrl
+      - thumbStatus
+      additionalProperties: false
+      if: &isFileAttachment
+        properties:
+          kind:
+            const: FILE
+        required:
+        - kind
+      then: &fileAttachmentDetails
+        properties:
+          displayName:
+            type: string
+          sizeBytes:
+            maximum: 20971520
+          width:
+            type: 'null'
+          height:
+            type: 'null'
+          durationMs:
+            type: 'null'
+          thumbnailUrl:
+            type: 'null'
+          thumbStatus:
+            const: NOT_APPLICABLE
+      else: &nonFileAttachmentName
+        properties:
+          displayName:
+            type: 'null'
+    Entry:
+      type: object
+      properties:
+        notebookId:
+          type: string
+          format: uuid
+        isAuthor:
+          type: boolean
+        authorDisplayName:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+        id: *id004
+        recordDate: *id001
+        title: *id008
+        body: *id009
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaSummary'
+          maxItems: 20
+        version:
+          type: integer
+          minimum: 1
+        createdAt: *id011
+        updatedAt: *id011
+      required:
+      - notebookId
+      - isAuthor
+      - authorDisplayName
+      - id
+      - recordDate
+      - title
+      - body
+      - media
+      - version
+      - createdAt
+      - updatedAt
+      additionalProperties: false
+    EntrySummary:
+      type: object
+      properties:
+        notebookId:
+          type: string
+          format: uuid
+        isAuthor:
+          type: boolean
+        authorDisplayName:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+        id: *id004
+        recordDate: *id001
+        title: *id008
+        bodyPreview:
+          type: string
+          maxLength: 200
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaSummary'
+          maxItems: 20
+        version:
+          type: integer
+          minimum: 1
+        createdAt: *id011
+        updatedAt: *id011
+      required:
+      - notebookId
+      - isAuthor
+      - authorDisplayName
+      - id
+      - recordDate
+      - title
+      - bodyPreview
+      - media
+      - version
+      - createdAt
+      - updatedAt
+      additionalProperties: false
+    EntryPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntrySummary'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - nextCursor
+      additionalProperties: false
+    DeletedEntrySummary:
+      type: object
+      properties:
+        notebookId:
+          type: string
+          format: uuid
+        isAuthor:
+          type: boolean
+        authorDisplayName:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+        id: *id004
+        recordDate: *id001
+        title: *id008
+        bodyPreview:
+          type: string
+          maxLength: 200
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaSummary'
+          maxItems: 20
+        version:
+          type: integer
+          minimum: 1
+        createdAt: *id011
+        updatedAt: *id011
+        deletedAt: *id011
+        purgeAfter: *id011
+      required:
+      - notebookId
+      - isAuthor
+      - authorDisplayName
+      - id
+      - recordDate
+      - title
+      - bodyPreview
+      - media
+      - version
+      - createdAt
+      - updatedAt
+      - deletedAt
+      - purgeAfter
+      additionalProperties: false
+    DeletedEntryPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeletedEntrySummary'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - nextCursor
+      additionalProperties: false
+    Calendar:
+      type: object
+      properties:
+        month: *id012
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              date: *id001
+              count:
+                type: integer
+                minimum: 1
+            required:
+            - date
+            - count
+            additionalProperties: false
+      required:
+      - month
+      - days
+      additionalProperties: false
+    MediaInit:
+      type: object
+      properties:
+        notebookId:
+          type: string
+          format: uuid
+        checksumSha256:
+          type: string
+          pattern: ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - AUDIO
+          - VIDEO
+          - FILE
+        mimeType:
+          type: string
+          maxLength: 100
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 209715200
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 仅 FILE 必填，传入单个含扩展名的显示文件名。
+      required:
+      - notebookId
+      - checksumSha256
+      - kind
+      - mimeType
+      - sizeBytes
+      additionalProperties: false
+      if: *isFileAttachment
+      then:
+        required:
+        - displayName
+        properties:
+          sizeBytes:
+            maximum: 20971520
+          mimeType:
+            enum:
+            - application/pdf
+            - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+            - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+            - application/vnd.openxmlformats-officedocument.presentationml.presentation
+            - text/plain
+            - text/csv
+      else:
+        not:
+          required:
+          - displayName
+    MediaUpload:
+      type: object
+      properties:
+        id: *id004
+        status:
+          type: string
+          const: RESERVED
+        uploadUrl:
+          type: string
+          format: uri
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expiresIn:
+          type: integer
+          const: 900
+      required:
+      - id
+      - status
+      - uploadUrl
+      - headers
+      - expiresIn
+      additionalProperties: false
+    Media:
+      type: object
+      properties:
+        notebookId:
+          type: string
+          format: uuid
+        id: *id004
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - AUDIO
+          - VIDEO
+          - FILE
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 209715200
+        displayName: *attachmentDisplayName
+        status:
+          type: string
+          enum:
+          - RESERVED
+          - PROCESSING
+          - READY
+          - FAILED
+          - DELETING
+          - DELETED
+        failureCode:
+          type:
+          - string
+          - 'null'
+        width:
+          type:
+          - integer
+          - 'null'
+        height:
+          type:
+          - integer
+          - 'null'
+        durationMs:
+          type:
+          - integer
+          - 'null'
+        thumbnailUrl:
+          type:
+          - string
+          - 'null'
+          format: uri
+        thumbStatus:
+          type: string
+          enum:
+          - PENDING
+          - READY
+          - FAILED
+          - NOT_APPLICABLE
+        thumbFailureCode:
+          type:
+          - string
+          - 'null'
+        createdAt: *id011
+      required:
+      - notebookId
+      - id
+      - kind
+      - mimeType
+      - sizeBytes
+      - displayName
+      - status
+      - failureCode
+      - width
+      - height
+      - durationMs
+      - thumbnailUrl
+      - thumbStatus
+      - thumbFailureCode
+      - createdAt
+      additionalProperties: false
+      if: *isFileAttachment
+      then: *fileAttachmentDetails
+      else: *nonFileAttachmentName
+    Download:
+      type: object
+      properties:
+        downloadUrl:
+          type: string
+          format: uri
+        expiresIn:
+          type: integer
+          const: 300
+      required:
+      - downloadUrl
+      - expiresIn
+      additionalProperties: false
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          const: ok
+      required:
+      - status
+      additionalProperties: false
+    Notebook:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - PERSONAL
+          - COUPLE
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - ARCHIVED
+        createdAt:
+          type: string
+          format: date-time
+        archivedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+      required:
+      - id
+      - kind
+      - status
+      - createdAt
+      - archivedAt
+      additionalProperties: false
+    NotebookPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notebook'
+          maxItems: 100
+        nextCursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - nextCursor
+      additionalProperties: false
+    CoupleInvitation:
+      type: object
+      properties:
+        inviteCode:
+          type: string
+          minLength: 16
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - inviteCode
+      - expiresAt
+      additionalProperties: false
+    AcceptCoupleInvitation:
+      type: object
+      properties:
+        inviteCode:
+          type: string
+          minLength: 16
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]+$
+      required:
+      - inviteCode
+      additionalProperties: false
+    DeleteAccount:
+      type: object
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+      required:
+      - challengeId
+      - code
+      additionalProperties: false
+    AccountExport:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - PENDING
+          - READY
+          - FAILED
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+      required:
+      - id
+      - status
+      - createdAt
+      - expiresAt
+      additionalProperties: false

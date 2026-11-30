@@ -1,0 +1,298 @@
+version: 1
+# 单一来源：API.md 的“错误”行、openapi.yaml 的 Error.code 枚举均以此为准。
+# 公共错误（VALIDATION_ERROR/UNAUTHENTICATED/RATE_LIMITED/INTERNAL_ERROR/SERVICE_UNAVAILABLE）
+# 仅在下列端点映射声明后返回。
+codes:
+  VALIDATION_ERROR:
+    httpStatus: 400
+    meaning: 请求体、查询参数或路径参数不合法
+    retryable: false
+    userAction: 按 details 修正请求
+  INVALID_CODE:
+    httpStatus: 400
+    meaning: 验证码错误、过期或已使用
+    retryable: false
+    userAction: 重新获取验证码
+  EMAIL_TAKEN:
+    httpStatus: 409
+    meaning: 邮箱已注册
+    retryable: false
+    userAction: 直接登录或找回密码
+  INVALID_CREDENTIALS:
+    httpStatus: 401
+    meaning: 邮箱或密码错误
+    retryable: false
+    userAction: 检查输入；连续失败触发限流
+  INVALID_REFRESH_TOKEN:
+    httpStatus: 401
+    meaning: refresh token 无效、过期或已轮换
+    retryable: false
+    userAction: 重新登录
+  UNAUTHENTICATED:
+    httpStatus: 401
+    meaning: access token 缺失、无效或过期
+    retryable: false
+    userAction: 刷新 token；失败则重新登录
+  NOT_FOUND:
+    httpStatus: 404
+    meaning: 资源不存在或当前用户未获操作授权
+    retryable: false
+    userAction: 返回列表刷新
+  VERSION_CONFLICT:
+    httpStatus: 409
+    meaning: version 与当前资源不一致
+    retryable: true
+    userAction: 重新加载后合并再提交
+  MEDIA_NOT_READY:
+    httpStatus: 409
+    meaning: 媒体尚未 READY，不能绑定或下载
+    retryable: true
+    userAction: 轮询媒体状态，READY 后重试
+  MEDIA_IN_USE:
+    httpStatus: 409
+    meaning: 媒体已被日记引用，不能删除
+    retryable: false
+    userAction: 先解除引用（墓碑期需等待 purge）
+  MEDIA_STATE_CONFLICT:
+    httpStatus: 409
+    meaning: 当前上传状态不允许该操作
+    retryable: false
+    userAction: 重新初始化上传
+  IDEMPOTENCY_CONFLICT:
+    httpStatus: 409
+    meaning: 相同 Idempotency-Key 对应不同请求
+    retryable: false
+    userAction: 换新键或复用原请求
+  FILE_TOO_LARGE:
+    httpStatus: 413
+    meaning: 附件超过该类型的单文件大小限制
+    retryable: false
+    userAction: 压缩或更换文件
+  QUOTA_EXCEEDED:
+    httpStatus: 413
+    meaning: 存储配额不足
+    retryable: false
+    userAction: 清理媒体后重试
+  UNSUPPORTED_MEDIA_TYPE:
+    httpStatus: 415
+    meaning: 附件格式不在允许范围内，或文件扩展名、声明类型与内容校验不一致
+    retryable: false
+    userAction: 转为支持的格式
+  INVALID_CURSOR:
+    httpStatus: 400
+    meaning: 游标无效、过期或与过滤条件不匹配
+    retryable: false
+    userAction: 从第一页重新加载
+  ENTRY_NOT_DELETED:
+    httpStatus: 409
+    meaning: 日记不在墓碑期，无法恢复
+    retryable: false
+    userAction: 刷新列表
+  PURGE_EXPIRED:
+    httpStatus: 410
+    meaning: 已超过 30 天恢复期，不能恢复
+    retryable: false
+    userAction: 无法恢复
+  RATE_LIMITED:
+    httpStatus: 429
+    meaning: 请求频率超限
+    retryable: true
+    userAction: 按 Retry-After 退避
+  INTERNAL_ERROR:
+    httpStatus: 500
+    meaning: 未预期服务端错误
+    retryable: true
+    userAction: 指数退避后重试；持续失败上报 requestId
+  SERVICE_UNAVAILABLE:
+    httpStatus: 503
+    meaning: 数据库、Redis、邮件或对象存储不可用
+    retryable: true
+    userAction: 按 Retry-After 重试
+endpoints:
+  GET /health: []
+  GET /health/ready:
+  - SERVICE_UNAVAILABLE
+  POST /auth/codes:
+  - VALIDATION_ERROR
+  - RATE_LIMITED
+  - SERVICE_UNAVAILABLE
+  POST /auth/register:
+  - VALIDATION_ERROR
+  - INVALID_CODE
+  - EMAIL_TAKEN
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /auth/login:
+  - VALIDATION_ERROR
+  - INVALID_CREDENTIALS
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /auth/refresh:
+  - VALIDATION_ERROR
+  - INVALID_REFRESH_TOKEN
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /auth/logout:
+  - UNAUTHENTICATED
+  - INTERNAL_ERROR
+  POST /auth/password/reset:
+  - VALIDATION_ERROR
+  - INVALID_CODE
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  GET /me:
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  PATCH /me:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /me/deletion-codes:
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - SERVICE_UNAVAILABLE
+  - INTERNAL_ERROR
+  POST /me/deletion-requests:
+  - VALIDATION_ERROR
+  - INVALID_CODE
+  - UNAUTHENTICATED
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /me/exports:
+  - UNAUTHENTICATED
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  GET /me/exports/{id}:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  GET /me/exports/{id}/download:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  GET /notebooks:
+  - VALIDATION_ERROR
+  - INVALID_CURSOR
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /notebooks/{id}/archive:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /couple/invitations:
+  - UNAUTHENTICATED
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /couple/invitations/accept:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /entries:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - MEDIA_NOT_READY
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - NOT_FOUND
+  GET /entries:
+  - VALIDATION_ERROR
+  - INVALID_CURSOR
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - NOT_FOUND
+  GET /entries/deleted:
+  - VALIDATION_ERROR
+  - INVALID_CURSOR
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - NOT_FOUND
+  GET /entries/{id}:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  PUT /entries/{id}:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - VERSION_CONFLICT
+  - MEDIA_NOT_READY
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  DELETE /entries/{id}:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - VERSION_CONFLICT
+  - IDEMPOTENCY_CONFLICT
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  POST /entries/{id}/restore:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - ENTRY_NOT_DELETED
+  - PURGE_EXPIRED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - VALIDATION_ERROR
+  - VERSION_CONFLICT
+  - IDEMPOTENCY_CONFLICT
+  GET /calendar:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - NOT_FOUND
+  POST /media:
+  - VALIDATION_ERROR
+  - UNSUPPORTED_MEDIA_TYPE
+  - UNAUTHENTICATED
+  - IDEMPOTENCY_CONFLICT
+  - FILE_TOO_LARGE
+  - QUOTA_EXCEEDED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - NOT_FOUND
+  POST /media/{id}/complete:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - MEDIA_STATE_CONFLICT
+  - FILE_TOO_LARGE
+  - QUOTA_EXCEEDED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  GET /media/{id}:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  DELETE /media/{id}:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - MEDIA_IN_USE
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  GET /media/{id}/download:
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - MEDIA_NOT_READY
+  - RATE_LIMITED
+  - INTERNAL_ERROR
