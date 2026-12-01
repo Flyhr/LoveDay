@@ -489,7 +489,7 @@ paths:
   /me/exports:
     post:
       operationId: requestAccountExport
-      summary: 创建账号导出任务，覆盖发起时当前可读的日记和附件。
+      summary: 创建导出任务，以发起时可读且未删除的个人、活跃情侣和归档情侣日记，以及当时绑定在这些日记上的附件为清单。
       security:
       - bearerAuth: []
       responses:
@@ -810,7 +810,7 @@ paths:
   /couple/invitations/accept:
     post:
       operationId: acceptCoupleInvitation
-      summary: 另一账号确认邀请后原子消费凭证并创建新的情侣日记本。
+      summary: 接受邀请时校验双方均无活跃情侣本，然后原子消费邀请并创建新本。任一方已有活跃本时返回 409 ACTIVE_COUPLE_NOTEBOOK_EXISTS，邀请保持未消费，响应不透露哪一方已有绑定。
       security:
       - bearerAuth: []
       responses:
@@ -839,7 +839,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: IDEMPOTENCY_CONFLICT
+          description: IDEMPOTENCY_CONFLICT / ACTIVE_COUPLE_NOTEBOOK_EXISTS
           content:
             application/json:
               schema:
@@ -1723,6 +1723,7 @@ components:
           - MEDIA_IN_USE
           - MEDIA_STATE_CONFLICT
           - IDEMPOTENCY_CONFLICT
+          - ACTIVE_COUPLE_NOTEBOOK_EXISTS
           - FILE_TOO_LARGE
           - QUOTA_EXCEEDED
           - UNSUPPORTED_MEDIA_TYPE

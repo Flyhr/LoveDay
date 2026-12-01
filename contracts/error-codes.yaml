@@ -63,6 +63,11 @@ codes:
     meaning: 相同 Idempotency-Key 对应不同请求
     retryable: false
     userAction: 换新键或复用原请求
+  ACTIVE_COUPLE_NOTEBOOK_EXISTS:
+    httpStatus: 409
+    meaning: 接受邀请时至少一方已有活跃情侣日记本
+    retryable: false
+    userAction: 待已有活跃关系解绑后再接受有效邀请
   FILE_TOO_LARGE:
     httpStatus: 413
     meaning: 附件超过该类型的单文件大小限制
@@ -194,6 +199,7 @@ endpoints:
   - RATE_LIMITED
   - INTERNAL_ERROR
   POST /couple/invitations/accept:
+  - ACTIVE_COUPLE_NOTEBOOK_EXISTS
   - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
