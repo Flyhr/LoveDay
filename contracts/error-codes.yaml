@@ -2,10 +2,12 @@ version: 1
 # 单一来源：API.md 的“错误”行、openapi.yaml 的 Error.code 枚举均以此为准。
 # 公共错误（VALIDATION_ERROR/UNAUTHENTICATED/RATE_LIMITED/INTERNAL_ERROR/SERVICE_UNAVAILABLE）
 # 仅在下列端点映射声明后返回。
+# SMTP 由发件箱 worker 投递；验证码请求已成功入队后，SMTP 暂不可用不使该请求返回 503。
+# 首次 413 保存原编辑请求摘要和确认挑战 24 小时；确认令牌 15 分钟，成功确认后失效。
 codes:
   VALIDATION_ERROR:
     httpStatus: 400
-    meaning: 请求体、查询参数或路径参数不合法
+    meaning: 请求体、查询参数、路径参数或必填请求头不合法
     retryable: false
     userAction: 按 details 修正请求
   INVALID_CODE:
@@ -35,7 +37,7 @@ codes:
     userAction: 刷新 token；失败则重新登录
   NOT_FOUND:
     httpStatus: 404
-    meaning: 资源不存在或当前用户未获操作授权
+    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）
     retryable: false
     userAction: 返回列表刷新
   VERSION_CONFLICT:
@@ -43,6 +45,16 @@ codes:
     meaning: version 与当前资源不一致
     retryable: true
     userAction: 重新加载后合并再提交
+  ORIGINAL_ENTRY_UNAVAILABLE:
+    httpStatus: 409
+    meaning: 回收站附件的原日记对当前用户可披露但不可写：未过 purgeAfter 的墓碑或已归档的日记本
+    retryable: false
+    userAction: 恢复原日记或取消恢复
+  ATTACHMENT_LIMIT_EXCEEDED:
+    httpStatus: 409
+    meaning: 恢复到原日记后混合附件数将超过 20 个
+    retryable: false
+    userAction: 先在原日记移除其他附件后再恢复
   MEDIA_NOT_READY:
     httpStatus: 409
     meaning: 媒体尚未 READY，不能绑定或下载
@@ -60,9 +72,14 @@ codes:
     userAction: 重新初始化上传
   IDEMPOTENCY_CONFLICT:
     httpStatus: 409
-    meaning: 相同 Idempotency-Key 对应不同请求
+    meaning: 相同 Idempotency-Key 对应不同请求（含首次 413 后换请求体）
     retryable: false
     userAction: 换新键或复用原请求
+  CONFIRMATION_INVALID:
+    httpStatus: 409
+    meaning: 确认令牌无效、已过期、已使用，或与首次 413 的原编辑内容不一致
+    retryable: false
+    userAction: 重新提交编辑获取新的 413 和确认令牌
   ACTIVE_COUPLE_NOTEBOOK_EXISTS:
     httpStatus: 409
     meaning: 接受邀请时至少一方已有活跃情侣日记本
@@ -75,9 +92,14 @@ codes:
     userAction: 压缩或更换文件
   QUOTA_EXCEEDED:
     httpStatus: 413
-    meaning: 存储配额不足
+    meaning: 账号日常存储配额不足
     retryable: false
     userAction: 清理媒体后重试
+  RECYCLE_BIN_QUOTA_EXCEEDED:
+    httpStatus: 413
+    meaning: 上传人回收站剩余容量不足，附件无法从日常配额转入
+    retryable: false
+    userAction: 逐项确认永久删除放不下的附件，或取消移除
   UNSUPPORTED_MEDIA_TYPE:
     httpStatus: 415
     meaning: 附件格式不在允许范围内，或文件扩展名、声明类型与内容校验不一致
@@ -95,7 +117,7 @@ codes:
     userAction: 刷新列表
   PURGE_EXPIRED:
     httpStatus: 410
-    meaning: 已超过 30 天恢复期，不能恢复
+    meaning: 日记墓碑或附件回收站已超过保留期，不能恢复
     retryable: false
     userAction: 无法恢复
   RATE_LIMITED:
@@ -110,7 +132,7 @@ codes:
     userAction: 指数退避后重试；持续失败上报 requestId
   SERVICE_UNAVAILABLE:
     httpStatus: 503
-    meaning: 数据库、Redis、邮件或对象存储不可用
+    meaning: 数据库、Redis 或对象存储等请求关键依赖暂不可用
     retryable: true
     userAction: 按 Retry-After 重试
 endpoints:
@@ -127,33 +149,40 @@ endpoints:
   - EMAIL_TAKEN
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /auth/login:
   - VALIDATION_ERROR
   - INVALID_CREDENTIALS
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /auth/refresh:
   - VALIDATION_ERROR
   - INVALID_REFRESH_TOKEN
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /auth/logout:
   - UNAUTHENTICATED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /auth/password/reset:
   - VALIDATION_ERROR
   - INVALID_CODE
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   GET /me:
   - UNAUTHENTICATED
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   PATCH /me:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /me/deletion-codes:
   - UNAUTHENTICATED
   - RATE_LIMITED
@@ -166,38 +195,70 @@ endpoints:
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /me/exports:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   GET /me/exports/{id}:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   GET /me/exports/{id}/download:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
+  GET /me/media/recycle-bin:
+  - VALIDATION_ERROR
+  - INVALID_CURSOR
+  - UNAUTHENTICATED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
+  POST /me/media/recycle-bin/{id}/restore:
+  - VALIDATION_ERROR
+  - UNAUTHENTICATED
+  - NOT_FOUND
+  - VERSION_CONFLICT
+  - ORIGINAL_ENTRY_UNAVAILABLE
+  - ATTACHMENT_LIMIT_EXCEEDED
+  - IDEMPOTENCY_CONFLICT
+  - PURGE_EXPIRED
+  - QUOTA_EXCEEDED
+  - RATE_LIMITED
+  - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   GET /notebooks:
   - VALIDATION_ERROR
   - INVALID_CURSOR
   - UNAUTHENTICATED
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /notebooks/{id}/archive:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /couple/invitations:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /couple/invitations/accept:
   - ACTIVE_COUPLE_NOTEBOOK_EXISTS
   - VALIDATION_ERROR
@@ -206,6 +267,7 @@ endpoints:
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /entries:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
@@ -214,6 +276,7 @@ endpoints:
   - RATE_LIMITED
   - INTERNAL_ERROR
   - NOT_FOUND
+  - SERVICE_UNAVAILABLE
   GET /entries:
   - VALIDATION_ERROR
   - INVALID_CURSOR
@@ -221,6 +284,7 @@ endpoints:
   - RATE_LIMITED
   - INTERNAL_ERROR
   - NOT_FOUND
+  - SERVICE_UNAVAILABLE
   GET /entries/deleted:
   - VALIDATION_ERROR
   - INVALID_CURSOR
@@ -228,11 +292,14 @@ endpoints:
   - RATE_LIMITED
   - INTERNAL_ERROR
   - NOT_FOUND
+  - SERVICE_UNAVAILABLE
   GET /entries/{id}:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   PUT /entries/{id}:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
@@ -240,8 +307,11 @@ endpoints:
   - VERSION_CONFLICT
   - MEDIA_NOT_READY
   - IDEMPOTENCY_CONFLICT
+  - CONFIRMATION_INVALID
+  - RECYCLE_BIN_QUOTA_EXCEEDED
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   DELETE /entries/{id}:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
@@ -250,6 +320,7 @@ endpoints:
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   POST /entries/{id}/restore:
   - UNAUTHENTICATED
   - NOT_FOUND
@@ -260,12 +331,14 @@ endpoints:
   - VALIDATION_ERROR
   - VERSION_CONFLICT
   - IDEMPOTENCY_CONFLICT
+  - SERVICE_UNAVAILABLE
   GET /calendar:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
   - RATE_LIMITED
   - INTERNAL_ERROR
   - NOT_FOUND
+  - SERVICE_UNAVAILABLE
   POST /media:
   - VALIDATION_ERROR
   - UNSUPPORTED_MEDIA_TYPE
@@ -276,6 +349,7 @@ endpoints:
   - RATE_LIMITED
   - INTERNAL_ERROR
   - NOT_FOUND
+  - SERVICE_UNAVAILABLE
   POST /media/{id}/complete:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
@@ -285,20 +359,27 @@ endpoints:
   - QUOTA_EXCEEDED
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   GET /media/{id}:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   DELETE /media/{id}:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - MEDIA_IN_USE
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE
   GET /media/{id}/download:
+  - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
   - MEDIA_NOT_READY
   - RATE_LIMITED
   - INTERNAL_ERROR
+  - SERVICE_UNAVAILABLE

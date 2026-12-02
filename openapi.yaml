@@ -30,18 +30,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
-        '503':
-          description: SERVICE_UNAVAILABLE
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          headers:
-            Retry-After:
-              required: true
-              schema:
-                type: integer
-                minimum: 1
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/codes:
     post:
       operationId: sendCode
@@ -72,18 +61,7 @@ paths:
               schema:
                 type: integer
                 minimum: 1
-        '503':
-          description: SERVICE_UNAVAILABLE
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          headers:
-            Retry-After:
-              required: true
-              schema:
-                type: integer
-                minimum: 1
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       requestBody:
         required: true
         content:
@@ -132,6 +110,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       requestBody:
         required: true
         content:
@@ -180,6 +159,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       requestBody:
         required: true
         content:
@@ -228,6 +208,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       requestBody:
         required: true
         content:
@@ -255,6 +236,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/password/reset:
     post:
       operationId: resetPassword
@@ -287,6 +269,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       requestBody:
         required: true
         content:
@@ -330,6 +313,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     patch:
       operationId: updateMe
       summary: 更新昵称，不允许修改邮箱或 owner。
@@ -372,6 +356,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       requestBody:
         required: true
         content:
@@ -415,18 +400,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '503':
-          description: SERVICE_UNAVAILABLE
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          headers:
-            Retry-After:
-              required: true
-              schema:
-                type: integer
-                minimum: 1
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /me/deletion-requests:
     post:
       operationId: requestAccountDeletion
@@ -472,6 +446,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: Idempotency-Key
         in: header
@@ -499,6 +474,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountExport'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -529,6 +510,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: Idempotency-Key
         in: header
@@ -550,6 +532,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountExport'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -580,6 +568,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: id
         in: path
@@ -600,6 +589,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Download'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -630,6 +625,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: id
         in: path
@@ -637,6 +633,153 @@ paths:
         schema:
           type: string
           format: uuid
+  /me/media/recycle-bin:
+    get:
+      operationId: listRecycleBin
+      summary: 分页列出本人附件回收站，按移入时间和 ID 倒序；到期条目在清理完成前不再返回。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecycleBinPage'
+        '400':
+          description: VALIDATION_ERROR / INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 1024
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+  /me/media/recycle-bin/{id}/restore:
+    post:
+      operationId: restoreRecycleBinItem
+      summary: 将本人回收站中的附件恢复到原日记末尾。非本人、非作者或失去访问资格统一 404；仅对当前用户可披露的、未过 purgeAfter 的墓碑或归档本状态返回 409 ORIGINAL_ENTRY_UNAVAILABLE；再校验期限、版本、日常配额及 20 个附件上限。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: VERSION_CONFLICT / ORIGINAL_ENTRY_UNAVAILABLE / ATTACHMENT_LIMIT_EXCEEDED / IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: PURGE_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: QUOTA_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecycleBinRestore'
   /notebooks:
     get:
       operationId: listNotebooks
@@ -680,6 +823,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: cursor
         in: query
@@ -706,6 +850,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Notebook'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -742,6 +892,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: id
         in: path
@@ -769,6 +920,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CoupleInvitation'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -799,6 +956,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: Idempotency-Key
         in: header
@@ -862,6 +1020,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: Idempotency-Key
         in: header
@@ -931,6 +1090,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - &id003
         name: Idempotency-Key
@@ -994,6 +1154,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: notebookId
         in: query
@@ -1080,6 +1241,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: notebookId
         in: query
@@ -1114,6 +1276,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Entry'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -1144,6 +1312,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - &id002
         name: id
@@ -1154,7 +1323,7 @@ paths:
           format: uuid
     put:
       operationId: updateEntry
-      summary: 仅作者可在可写日记本替换内容。按版本校验，事务内更新所选日记本的 READY 附件引用。
+      summary: 仅作者可在可写日记本替换内容。按版本校验；移除最后一个引用时转入回收站，空间不足返回 413 和确认令牌供逐文件确认。
       security:
       - bearerAuth: []
       responses:
@@ -1183,11 +1352,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: VERSION_CONFLICT / MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT
+          description: VERSION_CONFLICT / MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT / CONFIRMATION_INVALID
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: RECYCLE_BIN_QUOTA_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecycleBinQuotaExceeded'
         '429':
           description: RATE_LIMITED
           content:
@@ -1206,6 +1381,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
       - *id003
@@ -1265,6 +1441,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
       - name: version
@@ -1335,6 +1512,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: version
         in: query
@@ -1399,6 +1577,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - name: notebookId
         in: query
@@ -1479,6 +1658,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id003
       requestBody:
@@ -1548,12 +1728,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
   /media/{id}:
     get:
       operationId: getMedia
-      summary: 上传人可查询待绑定媒体。已绑定媒体的查询沿用可读日记的权限。
+      summary: 上传人可查询待绑定媒体。已绑定媒体的查询沿用可读日记的权限。回收站条目返回 404。
       security:
       - bearerAuth: []
       responses:
@@ -1563,6 +1744,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Media'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -1593,11 +1780,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
     delete:
       operationId: deleteMedia
-      summary: 上传人可取消或删除可写日记本中的未引用媒体。已引用媒体返回 409。
+      summary: 上传人可取消或删除可写日记本中的未引用媒体。已引用媒体返回 409；回收站条目返回 404。
       security:
       - bearerAuth: []
       responses:
@@ -1607,6 +1795,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Media'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -1643,12 +1837,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
   /media/{id}/download:
     get:
       operationId: downloadMedia
-      summary: 对当前有权读取的 READY 媒体签发 5 分钟下载 URL。
+      summary: 对当前有权读取的 READY 媒体签发 5 分钟下载 URL。回收站条目返回 404。
       security:
       - bearerAuth: []
       responses:
@@ -1658,6 +1853,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Download'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
           content:
@@ -1694,9 +1895,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
 components:
+  responses:
+    ServiceUnavailable:
+      description: SERVICE_UNAVAILABLE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+      headers:
+        Retry-After:
+          required: true
+          schema:
+            type: integer
+            minimum: 1
   securitySchemes:
     bearerAuth:
       type: http
@@ -1719,13 +1934,17 @@ components:
           - UNAUTHENTICATED
           - NOT_FOUND
           - VERSION_CONFLICT
+          - ORIGINAL_ENTRY_UNAVAILABLE
+          - ATTACHMENT_LIMIT_EXCEEDED
           - MEDIA_NOT_READY
           - MEDIA_IN_USE
           - MEDIA_STATE_CONFLICT
           - IDEMPOTENCY_CONFLICT
+          - CONFIRMATION_INVALID
           - ACTIVE_COUPLE_NOTEBOOK_EXISTS
           - FILE_TOO_LARGE
           - QUOTA_EXCEEDED
+          - RECYCLE_BIN_QUOTA_EXCEEDED
           - UNSUPPORTED_MEDIA_TYPE
           - INVALID_CURSOR
           - ENTRY_NOT_DELETED
@@ -1902,6 +2121,17 @@ components:
         title: *id008
         body: *id009
         mediaIds: *id010
+        permanentDeleteMediaIds:
+          type: array
+          items: *id004
+          maxItems: 20
+          uniqueItems: true
+          description: 仅用于逐项确认永久删除本次 mediaIds 已移除且无法放入回收站的附件；必须全部来自同一 confirmationToken 的 attachments，必须覆盖全部仍放不下的附件，确认子集不会部分删除。当前用户必须是上传人，且 ID 不能仍在 mediaIds 中。
+        confirmationToken:
+          type: string
+          minLength: 32
+          maxLength: 512
+          description: 首次 413 返回的确认令牌；绑定当前用户、原日记、版本、原编辑内容和已提示附件，15 分钟内有效，成功确认后失效。仅在 permanentDeleteMediaIds 非空时使用；单独提交不产生删除。不得跨用户、日记、版本或编辑内容复用。
         version:
           type: integer
           minimum: 1
@@ -1912,6 +2142,16 @@ components:
       - mediaIds
       - version
       additionalProperties: false
+      allOf:
+      - if:
+          properties:
+            permanentDeleteMediaIds:
+              minItems: 1
+          required:
+          - permanentDeleteMediaIds
+        then:
+          required:
+          - confirmationToken
     MediaSummary:
       type: object
       properties:
@@ -2199,7 +2439,7 @@ components:
         sizeBytes:
           type: integer
           minimum: 1
-          maximum: 209715200
+          description: 图片和普通文件上限 20971520 字节，音频 52428800，视频 209715200；超过对应类型上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
         displayName:
           type: string
           minLength: 1
@@ -2217,8 +2457,6 @@ components:
         required:
         - displayName
         properties:
-          sizeBytes:
-            maximum: 20971520
           mimeType:
             enum:
             - application/pdf
@@ -2338,6 +2576,188 @@ components:
       if: *isFileAttachment
       then: *fileAttachmentDetails
       else: *nonFileAttachmentName
+    RecycleBinBlockedAttachment:
+      type: object
+      properties:
+        mediaId: *id004
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - AUDIO
+          - VIDEO
+          - FILE
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 209715200
+        displayName: *attachmentDisplayName
+      required:
+      - mediaId
+      - kind
+      - sizeBytes
+      - displayName
+      additionalProperties: false
+      if: *isFileAttachment
+      then:
+        properties:
+          sizeBytes:
+            maximum: 20971520
+          displayName:
+            type: string
+      else: *nonFileAttachmentName
+    RecycleBinItem:
+      type: object
+      properties:
+        id: *id004
+        notebookId:
+          type: string
+          format: uuid
+        originalEntryId: *id004
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - AUDIO
+          - VIDEO
+          - FILE
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 209715200
+        displayName: *attachmentDisplayName
+        width:
+          type:
+          - integer
+          - 'null'
+        height:
+          type:
+          - integer
+          - 'null'
+        durationMs:
+          type:
+          - integer
+          - 'null'
+        thumbnailUrl:
+          type:
+          - string
+          - 'null'
+          format: uri
+        thumbStatus:
+          type: string
+          enum:
+          - PENDING
+          - READY
+          - FAILED
+          - NOT_APPLICABLE
+        removedAt: *id011
+        expiresAt:
+          type: string
+          format: date-time
+          description: 到期即退出回收站逻辑用量；列表不再返回，恢复返回 410，物理对象由 worker 随后清理，清理完成后恢复返回 404。
+      required:
+      - id
+      - notebookId
+      - originalEntryId
+      - kind
+      - mimeType
+      - sizeBytes
+      - displayName
+      - width
+      - height
+      - durationMs
+      - thumbnailUrl
+      - thumbStatus
+      - removedAt
+      - expiresAt
+      additionalProperties: false
+      if: *isFileAttachment
+      then: *fileAttachmentDetails
+      else: *nonFileAttachmentName
+    RecycleBinPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecycleBinItem'
+          maxItems: 100
+        nextCursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - nextCursor
+      additionalProperties: false
+    RecycleBinRestore:
+      type: object
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: 原日记当前版本；由 GET /entries/{originalEntryId} 取得。该详情返回 404 时结束恢复并保留回收站条目；恢复返回 409 VERSION_CONFLICT 时重新取得版本并使用新 Idempotency-Key 再提交。
+      required:
+      - version
+      additionalProperties: false
+    RecycleBinQuotaExceeded:
+      type: object
+      properties:
+        code:
+          type: string
+          const: RECYCLE_BIN_QUOTA_EXCEEDED
+        message:
+          type: string
+        requestId:
+          type: string
+        details:
+          type: object
+          properties:
+            entryVersion:
+              type: integer
+              minimum: 1
+              description: 首次 413 时原日记的版本；确认请求必须使用该版本。
+            limitBytes:
+              type: integer
+              const: 10737418240
+            usedBytes:
+              type: integer
+              minimum: 0
+              description: 只统计未到期的回收站条目；到期即从回收站逻辑用量中释放。
+            remainingBytes:
+              type: integer
+              minimum: 0
+              description: limitBytes 减 usedBytes；只针对未到期的回收站条目。
+            confirmationToken:
+              type: string
+              minLength: 32
+              maxLength: 512
+              description: 首次 413 的确认令牌；绑定当前用户、原日记、版本、原编辑内容和本清单，15 分钟内有效，成功确认后失效。
+            confirmationExpiresAt: *id011
+            attachments:
+              type: array
+              minItems: 1
+              maxItems: 20
+              items:
+                $ref: '#/components/schemas/RecycleBinBlockedAttachment'
+              description: 本次放不下的附件；确认令牌绑定该清单。
+          required:
+          - entryVersion
+          - limitBytes
+          - usedBytes
+          - remainingBytes
+          - confirmationToken
+          - confirmationExpiresAt
+          - attachments
+          additionalProperties: false
+      required:
+      - code
+      - message
+      - requestId
+      - details
+      additionalProperties: false
     Download:
       type: object
       properties:
