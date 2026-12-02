@@ -4,7 +4,7 @@
 
 ```text
 .
-├── AGENTS.md                  # 本地 Agent 约束（目前未纳入提交）
+├── AGENTS.md                  # 仓库级 Agent 约束
 ├── README.md                  # 项目介绍
 ├── STRUCTURE.md               # 本文件：项目结构介绍
 ├── .gitignore
@@ -18,10 +18,12 @@
 ├── .tmp/                      # 临时文件；本地保留，不提交
 ├── server/                    # NestJS API、worker、迁移（M0 创建）
 ├── mobile/                    # Flutter 客户端（M0 创建）
-└── infra/                     # Compose、Caddy、部署配置（M0 创建）
+└── infra/                     # Compose、Caddy、部署配置
+    ├── compose.dev.yaml       # 本地开发依赖：PostgreSQL、Redis、MailHog、SeaweedFS
+    └── .env.example           # 开发变量占位模板；真实 .env 不入库
 ```
 
-`server/`、`mobile/`、`infra/` 尚未创建。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
+`infra/` 已提供本地依赖 Compose，`mobile/` 已包含 Flutter Android 最小工程。`server/` 尚未创建。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
 
 ## 职责
 
@@ -42,5 +44,5 @@
 - 文档只提交 `README.md`（项目介绍）和 `STRUCTURE.md`（项目结构介绍）。
 - `docs/`、`test/local/`、`.tmp/`、`.env`、构建产物不提交。测试代码和合成夹具可逐文件检查后提交。
 - 契约文件、`script/` 和后续应用代码按需提交。
-- `AGENTS.md` 是本地 Agent 约束文件，目前未纳入提交；如需随仓库分发，再明确加入。
+- `AGENTS.md` 随仓库分发，供各工作树的执行模型读取。
 - 当前没有 CI；后续如需接入 CI，先向用户申请权限。

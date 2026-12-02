@@ -16,6 +16,10 @@ coverage/
 *.tsbuildinfo
 *.log
 
+# Python caches
+__pycache__/
+*.py[cod]
+
 # Flutter / Dart
 .dart_tool/
 .packages
