@@ -18,10 +18,12 @@
 ├── .tmp/                      # 临时文件；本地保留，不提交
 ├── server/                    # NestJS API、worker、迁移（M0 创建）
 ├── mobile/                    # Flutter 客户端（M0 创建）
-└── infra/                     # Compose、Caddy、部署配置（M0 创建）
+└── infra/                     # Compose、Caddy、部署配置
+    ├── compose.dev.yaml       # 本地开发依赖：PostgreSQL、Redis、MailHog、SeaweedFS
+    └── .env.example           # 开发变量占位模板；真实 .env 不入库
 ```
 
-`server/`、`mobile/`、`infra/` 尚未创建。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
+`infra/` 已提供本地依赖 Compose；`server/`、`mobile/` 尚未创建。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
 
 ## 职责
 
