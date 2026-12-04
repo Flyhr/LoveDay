@@ -12,13 +12,13 @@
 ├── schema.sql                 # 数据库初始 DDL
 ├── contracts/
 │   └── error-codes.yaml       # 错误码单一来源
-├── script/                    # 可复用脚本；当前为空，入库
-├── test/                      # 可重复执行的测试和合成夹具；local/ 不入库
+├── script/                    # 可复用脚本；按需创建，当前不存在
+├── test/                      # 可重复执行的测试和合成夹具；按需创建，当前不存在；local/ 不入库
 ├── docs/                      # 计划、评审、归档；本地保留，不提交
 ├── .tmp/                      # 临时文件；本地保留，不提交
 ├── server/                    # NestJS API 最小工程（存活与就绪检查）
 ├── mobile/                    # Flutter 客户端（M0 创建）
-└── infra/                     # Compose、Caddy、部署配置
+└── infra/                     # Compose、环境模板；Caddy 与部署配置待接入
     ├── compose.dev.yaml       # 本地开发依赖：PostgreSQL、Redis、MailHog、SeaweedFS
     └── .env.example           # 开发变量占位模板；真实 .env 不入库
 ```
@@ -32,11 +32,11 @@
 | `openapi.yaml` | 接口路径、方法、请求/响应、状态码与 schema 的机器契约 |
 | `schema.sql` | 数据库基线 DDL；后续变更走迁移，不回头改历史 |
 | `contracts/error-codes.yaml` | 错误码、HTTP 状态、可重试性与用户动作 |
-| `server/` | 模块化单体 API、后台任务 worker、数据库迁移 |
+| `server/` | 模块化单体 API（当前仅存活与就绪检查）；后台任务 worker、数据库迁移待实现 |
 | `mobile/` | Flutter Android 客户端；iOS 在 Android 验收后启动 |
-| `infra/` | Compose、Caddy、环境模板与部署配置 |
-| `script/` | 可复用的开发、检查、seed 脚本；入库 |
-| `test/` | 可重复执行的单元、集成、契约测试和合成夹具；本地材料放 `test/local/` |
+| `infra/` | Compose、环境模板；Caddy 与部署配置待接入 |
+| `script/` | 可复用的开发、检查、seed 脚本；按需创建，当前不存在 |
+| `test/` | 可重复执行的单元、集成、契约测试和合成夹具；按需创建，当前不存在；本地材料放 `test/local/` |
 | `docs/` | 开发计划、评审、归档；本地保留，不入库 |
 
 ## 提交边界
