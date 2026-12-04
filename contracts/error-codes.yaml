@@ -4,6 +4,7 @@ version: 1
 # 仅在下列端点映射声明后返回。
 # SMTP 由发件箱 worker 投递；验证码请求已成功入队后，SMTP 暂不可用不使该请求返回 503。
 # 首次 413 保存原编辑请求摘要和确认挑战 24 小时；确认令牌 15 分钟，成功确认后失效。
+# 注册按挑战与 Idempotency-Key 绑定独立重放记录；只保存服务端密钥保护的请求摘要、会话关联、到期与认证加密响应，不把令牌写入 idempotency_keys.response_body。
 codes:
   VALIDATION_ERROR:
     httpStatus: 400
@@ -72,7 +73,7 @@ codes:
     userAction: 重新初始化上传
   IDEMPOTENCY_CONFLICT:
     httpStatus: 409
-    meaning: 相同 Idempotency-Key 对应不同请求（含首次 413 后换请求体）
+    meaning: 相同 Idempotency-Key 对应不同请求（含注册与首次 413 后换请求体）
     retryable: false
     userAction: 换新键或复用原请求
   CONFIRMATION_INVALID:
@@ -147,6 +148,7 @@ endpoints:
   - VALIDATION_ERROR
   - INVALID_CODE
   - EMAIL_TAKEN
+  - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
   - SERVICE_UNAVAILABLE
@@ -180,6 +182,7 @@ endpoints:
   PATCH /me:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
+  - VERSION_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
   - SERVICE_UNAVAILABLE
@@ -248,6 +251,7 @@ endpoints:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
+  - VERSION_CONFLICT
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
@@ -354,7 +358,9 @@ endpoints:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
+  - VERSION_CONFLICT
   - MEDIA_STATE_CONFLICT
+  - IDEMPOTENCY_CONFLICT
   - FILE_TOO_LARGE
   - QUOTA_EXCEEDED
   - RATE_LIMITED
@@ -371,7 +377,9 @@ endpoints:
   - VALIDATION_ERROR
   - UNAUTHENTICATED
   - NOT_FOUND
+  - VERSION_CONFLICT
   - MEDIA_IN_USE
+  - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED
   - INTERNAL_ERROR
   - SERVICE_UNAVAILABLE

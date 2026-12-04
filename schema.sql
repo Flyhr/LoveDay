@@ -2,6 +2,7 @@ BEGIN;
 CREATE TABLE users (
  id uuid PRIMARY KEY, email_normalized varchar(254) NOT NULL UNIQUE,
  password_hash text NOT NULL, display_name varchar(80) NOT NULL DEFAULT '',
+ version integer NOT NULL DEFAULT 1 CHECK(version>=1),
  deletion_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -26,6 +27,7 @@ CREATE TABLE notebooks (
  id uuid PRIMARY KEY,
  kind text NOT NULL CHECK(kind IN ('PERSONAL','COUPLE')),
  owner_user_id uuid UNIQUE REFERENCES users(id) ON DELETE RESTRICT,
+ version integer NOT NULL DEFAULT 1 CHECK(version>=1),
  created_at timestamptz NOT NULL DEFAULT now(), archived_at timestamptz,
  CHECK((kind='PERSONAL' AND owner_user_id IS NOT NULL AND archived_at IS NULL)
     OR (kind='COUPLE' AND owner_user_id IS NULL))
@@ -70,7 +72,9 @@ CREATE TABLE media (
  thumb_status text NOT NULL DEFAULT 'PENDING' CHECK(thumb_status IN ('PENDING','READY','FAILED','NOT_APPLICABLE')),
  thumb_failure_code text,
  status text NOT NULL CHECK(status IN ('RESERVED','PROCESSING','READY','FAILED','DELETING','DELETED')),
- failure_code text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ failure_code text,
+ version integer NOT NULL DEFAULT 1 CHECK(version>=1),
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(notebook_id,id),
  CHECK((kind IN ('IMAGE','FILE') AND size_bytes<=20971520)
     OR (kind='AUDIO' AND size_bytes<=52428800)
@@ -94,6 +98,21 @@ CREATE TABLE idempotency_keys (
  request_hash text NOT NULL, response_status integer, response_body jsonb,
  expires_at timestamptz NOT NULL, PRIMARY KEY(user_id,key)
 );
+-- 未认证注册使用独立重放记录，不能复用上面以 user_id 为作用域的表。
+-- request_hmac 为服务端密钥计算的请求摘要；response_ciphertext 为认证加密信封
+-- （nonce/tag 与密文一起保存），明文仅为原 201 TokenPair。不得保存密码、验证码或令牌明文。
+CREATE TABLE registration_idempotency (
+ challenge_id uuid NOT NULL REFERENCES verification_codes(id) ON DELETE CASCADE,
+ key varchar(128) NOT NULL CHECK(char_length(key) BETWEEN 16 AND 128),
+ request_hmac bytea NOT NULL CHECK(octet_length(request_hmac)=32),
+ session_id uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ response_ciphertext bytea NOT NULL CHECK(octet_length(response_ciphertext)>0),
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(challenge_id,key),
+ CHECK(expires_at>created_at)
+);
+CREATE INDEX registration_idempotency_expires_idx ON registration_idempotency(expires_at);
 CREATE TABLE account_exports (
  id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','READY','FAILED')),
@@ -121,6 +140,11 @@ CREATE TABLE jobs (
 CREATE INDEX jobs_poll_idx ON jobs(status,run_after);
 CREATE UNIQUE INDEX jobs_media_active_unique ON jobs(media_id,kind) WHERE media_id IS NOT NULL AND status IN ('PENDING','RUNNING');
 -- Worker uses FOR UPDATE SKIP LOCKED and lease recovery. No destructive migration here.
+-- Version: users/notebooks/media use integer version>=1. Successful writes and relevant
+-- media worker status/thumbnail changes increment it in the same transaction; stale requests
+-- fail with VERSION_CONFLICT. Notebook archive with the current version is a no-op.
+-- Registration replay rows expire no later than the original challenge; tokens are never
+-- replayed after the challenge expires or the referenced session is revoked/rotated/invalid.
 -- Tombstone: DELETE /entries sets deleted_at=now(), purge_after=now()+30d; entry_media and
 -- media rows are kept during the window (quota is NOT released). A purge task removes
 -- entry_media, then deletes unreferenced media and releases quota after purge_after.

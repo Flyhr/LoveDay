@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: LoveDay API
   version: 0.1.0
-  description: R0.1 接口设计基线，服务待实现。
+  description: R0.1 接口设计基线。存活和就绪接口已实现，业务接口待实现。
 servers:
 - url: /api/v1
 paths:
@@ -71,7 +71,8 @@ paths:
   /auth/register:
     post:
       operationId: register
-      summary: 验证 challenge 与邮箱、用途、有效期；原子消费验证码并创建账号；成功签发会话。
+      summary: 验证 challenge 与邮箱、用途、有效期；按幂等键重放或原子消费验证码并创建账号；成功签发会话并自动登入。
+      description: 同一 Idempotency-Key 与同一请求仅在原挑战有效期内重放原 201 和原会话；挑战过期或原会话撤销、轮换、失效时返回 409 EMAIL_TAKEN，客户端改走登录。成功事务同时创建账号、消费一次验证码、创建一个会话并保存独立加密重放记录。
       security: []
       responses:
         '201':
@@ -87,7 +88,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: EMAIL_TAKEN
+          description: EMAIL_TAKEN / IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
@@ -111,6 +112,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+      parameters:
+      - &id003
+        name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
       requestBody:
         required: true
         content:
@@ -316,7 +326,7 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
     patch:
       operationId: updateMe
-      summary: 更新昵称，不允许修改邮箱或 owner。
+      summary: 按版本更新昵称，不允许修改邮箱或 owner。
       security:
       - bearerAuth: []
       responses:
@@ -334,6 +344,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: VERSION_CONFLICT
           content:
             application/json:
               schema:
@@ -840,7 +856,8 @@ paths:
   /notebooks/{id}/archive:
     post:
       operationId: archiveNotebook
-      summary: 任一成员可解绑，原情侣日记本对保留成员只读。重复解绑返回当前归档状态。
+      summary: 任一成员可按版本解绑，原情侣日记本对保留成员只读。重复解绑返回当前归档状态。
+      description: version 与当前值一致才归档并递增；已归档且 version 仍一致时返回当前状态，不产生额外副作用。同键同请求重放原结果。
       security:
       - bearerAuth: []
       responses:
@@ -869,7 +886,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: IDEMPOTENCY_CONFLICT
+          description: VERSION_CONFLICT / IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
@@ -900,6 +917,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - &id013
+        name: version
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
       - name: Idempotency-Key
         in: header
         required: true
@@ -1092,14 +1116,7 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
-      - &id003
-        name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 16
-          maxLength: 128
+      - *id003
       requestBody:
         required: true
         content:
@@ -1670,7 +1687,8 @@ paths:
   /media/{id}/complete:
     post:
       operationId: completeMedia
-      summary: 由上传人在可写日记本确认上传，核对大小、声明类型和校验和，再由后台检查实际内容。
+      summary: 由上传人按版本确认上传，核对大小、声明类型和校验和，再由后台检查实际内容。
+      description: version 与当前值一致且状态允许时受理并递增；状态不允许返回 MEDIA_STATE_CONFLICT。同键同请求在访问资格仍成立时重放原结果，不重复创建任务或扣配额。
       security:
       - bearerAuth: []
       responses:
@@ -1699,7 +1717,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: MEDIA_STATE_CONFLICT
+          description: VERSION_CONFLICT / MEDIA_STATE_CONFLICT / IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
@@ -1731,6 +1749,8 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
+      - *id013
+      - *id003
   /media/{id}:
     get:
       operationId: getMedia
@@ -1785,7 +1805,8 @@ paths:
       - *id002
     delete:
       operationId: deleteMedia
-      summary: 上传人可取消或删除可写日记本中的未引用媒体。已引用媒体返回 409；回收站条目返回 404。
+      summary: 上传人按版本取消或删除可写日记本中的未引用媒体。已引用媒体返回 409；回收站条目返回 404。
+      description: version 与当前值一致且未被引用时受理并递增；已引用返回 MEDIA_IN_USE。同键同请求在访问资格仍成立时重放原结果，不重复创建清理任务或释放额度。
       security:
       - bearerAuth: []
       responses:
@@ -1814,7 +1835,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: MEDIA_IN_USE
+          description: VERSION_CONFLICT / MEDIA_IN_USE / IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
@@ -1840,6 +1861,8 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
       parameters:
       - *id002
+      - *id013
+      - *id003
   /media/{id}/download:
     get:
       operationId: downloadMedia
@@ -2070,6 +2093,9 @@ components:
         displayName:
           type: string
           maxLength: 80
+        version:
+          type: integer
+          minimum: 1
         createdAt: &id011
           type: string
           format: date-time
@@ -2077,6 +2103,7 @@ components:
       - id
       - email
       - displayName
+      - version
       - createdAt
       additionalProperties: false
     UpdateUser:
@@ -2086,8 +2113,12 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+        version:
+          type: integer
+          minimum: 1
       required:
       - displayName
+      - version
       additionalProperties: false
     EntryCreate:
       type: object
@@ -2476,6 +2507,9 @@ components:
         status:
           type: string
           const: RESERVED
+        version:
+          type: integer
+          minimum: 1
         uploadUrl:
           type: string
           format: uri
@@ -2489,6 +2523,7 @@ components:
       required:
       - id
       - status
+      - version
       - uploadUrl
       - headers
       - expiresIn
@@ -2523,6 +2558,9 @@ components:
           - FAILED
           - DELETING
           - DELETED
+        version:
+          type: integer
+          minimum: 1
         failureCode:
           type:
           - string
@@ -2564,6 +2602,7 @@ components:
       - sizeBytes
       - displayName
       - status
+      - version
       - failureCode
       - width
       - height
@@ -2796,6 +2835,9 @@ components:
           enum:
           - ACTIVE
           - ARCHIVED
+        version:
+          type: integer
+          minimum: 1
         createdAt:
           type: string
           format: date-time
@@ -2808,6 +2850,7 @@ components:
       - id
       - kind
       - status
+      - version
       - createdAt
       - archivedAt
       additionalProperties: false
