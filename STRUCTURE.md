@@ -16,14 +16,14 @@
 ├── test/                      # 可重复执行的测试和合成夹具；local/ 不入库
 ├── docs/                      # 计划、评审、归档；本地保留，不提交
 ├── .tmp/                      # 临时文件；本地保留，不提交
-├── server/                    # NestJS API、worker、迁移（M0 创建）
+├── server/                    # NestJS API 最小工程（存活与就绪检查）
 ├── mobile/                    # Flutter 客户端（M0 创建）
 └── infra/                     # Compose、Caddy、部署配置
     ├── compose.dev.yaml       # 本地开发依赖：PostgreSQL、Redis、MailHog、SeaweedFS
     └── .env.example           # 开发变量占位模板；真实 .env 不入库
 ```
 
-`infra/` 已提供本地依赖 Compose，`mobile/` 已包含 Flutter Android 最小工程。`server/` 尚未创建。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
+`infra/` 已提供本地依赖 Compose，`mobile/` 已包含 Flutter Android 最小工程。`server/` 已包含存活与就绪检查，worker、迁移及业务接口尚未实现。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
 
 ## 职责
 
