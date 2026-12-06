@@ -1,9 +1,16 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 
+export const normalizedEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .email();
+
 export const codeRequestSchema = z
   .object({
-    email: z.string().trim().toLowerCase().max(254).email(),
+    email: normalizedEmailSchema,
     purpose: z.enum(['REGISTER', 'RESET_PASSWORD']),
   })
   .strict();

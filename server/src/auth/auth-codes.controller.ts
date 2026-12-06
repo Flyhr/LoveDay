@@ -1,13 +1,7 @@
 import { Body, Controller, HttpCode, Post, Req } from '@nestjs/common';
 import { AuthCodesService } from './auth-codes.service';
 import { CodeRequestDto, CodeSent } from './auth-codes.dto';
-import { normalizeRemoteAddress } from './ip';
-
-interface RequestWithRemoteAddress {
-  socket: {
-    remoteAddress?: string;
-  };
-}
+import { RequestWithRemoteAddress, sourceIpOf } from './ip';
 
 @Controller('auth')
 export class AuthCodesController {
@@ -19,7 +13,6 @@ export class AuthCodesController {
     @Body() body: CodeRequestDto,
     @Req() request: RequestWithRemoteAddress,
   ): Promise<CodeSent> {
-    const sourceIp = normalizeRemoteAddress(request.socket.remoteAddress);
-    return this.authCodes.requestCode(body, sourceIp);
+    return this.authCodes.requestCode(body, sourceIpOf(request));
   }
 }

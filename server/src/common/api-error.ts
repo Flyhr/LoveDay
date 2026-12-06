@@ -1,7 +1,12 @@
 export type PublicErrorCode =
   | 'VALIDATION_ERROR'
+  | 'INVALID_CODE'
+  | 'EMAIL_TAKEN'
+  | 'INVALID_CREDENTIALS'
+  | 'INVALID_REFRESH_TOKEN'
   | 'UNAUTHENTICATED'
   | 'NOT_FOUND'
+  | 'IDEMPOTENCY_CONFLICT'
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
   | 'SERVICE_UNAVAILABLE';
@@ -34,5 +39,33 @@ export function rateLimited(retryAfterSeconds: number): ApiError {
     429,
     '请求过于频繁，请稍后重试',
     Math.max(1, Math.ceil(retryAfterSeconds)),
+  );
+}
+
+export function invalidCode(): ApiError {
+  return new ApiError('INVALID_CODE', 400, '验证码错误、已过期或已使用');
+}
+
+export function emailTaken(): ApiError {
+  return new ApiError('EMAIL_TAKEN', 409, '邮箱已注册');
+}
+
+export function invalidCredentials(): ApiError {
+  return new ApiError('INVALID_CREDENTIALS', 401, '邮箱或密码错误');
+}
+
+export function invalidRefreshToken(): ApiError {
+  return new ApiError('INVALID_REFRESH_TOKEN', 401, '登录状态已失效，请重新登录');
+}
+
+export function unauthenticated(): ApiError {
+  return new ApiError('UNAUTHENTICATED', 401, '登录状态已失效');
+}
+
+export function idempotencyConflict(): ApiError {
+  return new ApiError(
+    'IDEMPOTENCY_CONFLICT',
+    409,
+    '相同幂等键对应了不同的请求',
   );
 }

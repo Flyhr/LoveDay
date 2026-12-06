@@ -34,6 +34,28 @@ export interface VerificationCodesTable {
   created_at: Date;
 }
 
+export interface SessionsTable {
+  id: string;
+  user_id: string;
+  family_id: string;
+  refresh_hash: string;
+  expires_at: Date;
+  absolute_expires_at: Date;
+  revoked_at: Date | null;
+  rotated_at: Date | null;
+  created_at: Date;
+}
+
+export interface RegistrationIdempotencyTable {
+  challenge_id: string;
+  key: string;
+  request_hmac: Buffer;
+  session_id: string;
+  response_ciphertext: Buffer;
+  expires_at: Date;
+  created_at: Date;
+}
+
 export interface EmailOutboxTable {
   id: string;
   challenge_id: string;
@@ -59,6 +81,8 @@ export interface JobsTable {
 export interface Database {
   users: UsersTable;
   verification_codes: VerificationCodesTable;
+  sessions: SessionsTable;
+  registration_idempotency: RegistrationIdempotencyTable;
   email_outbox: EmailOutboxTable;
   jobs: JobsTable;
 }

@@ -1,12 +1,21 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { LoggerModule } from 'nestjs-pino';
 import { ZodValidationPipe } from 'nestjs-zod';
+import { AccessTokenService } from './auth/access-token.service';
 import { AuthCodesController } from './auth/auth-codes.controller';
 import { AuthCodesService } from './auth/auth-codes.service';
+import { AuthController } from './auth/auth.controller';
+import { AuthRateLimitService } from './auth/auth-rate-limit.service';
+import { AuthService } from './auth/auth.service';
 import { CodeSendReadinessService } from './auth/code-send-readiness.service';
+import { MeController } from './auth/me.controller';
+import { PasswordHasherService } from './auth/password-hasher.service';
 import { RateLimitService } from './auth/rate-limit.service';
+import { RegistrationReplayService } from './auth/registration-replay.service';
+import { SessionService } from './auth/session.service';
 import { ApiExceptionFilter } from './common/api-exception.filter';
 import { DatabaseService } from './database/database.service';
 import { HealthController } from './health/health.controller';
@@ -14,22 +23,30 @@ import { ReadinessService } from './health/readiness.service';
 import { RedisService } from './redis/redis.service';
 
 @Module({
-  imports: [LoggerModule.forRoot({
-    pinoHttp: {
-      genReqId: (_request, response) => {
-        const requestId = randomUUID();
-        response.setHeader('x-request-id', requestId);
-        return requestId;
+  imports: [
+    LoggerModule.forRoot({
+      pinoHttp: {
+        genReqId: (_request, response) => {
+          const requestId = randomUUID();
+          response.setHeader('x-request-id', requestId);
+          return requestId;
+        },
+        customProps: (request) => ({ requestId: request.id }),
+        serializers: {
+          req: (request) => ({ method: request.method }),
+          res: (response) => ({ statusCode: response.statusCode }),
+          err: () => ({}),
+        },
       },
-      customProps: (request) => ({ requestId: request.id }),
-      serializers: {
-        req: (request) => ({ method: request.method }),
-        res: (response) => ({ statusCode: response.statusCode }),
-        err: () => ({}),
-      },
-    },
-  })],
-  controllers: [HealthController, AuthCodesController],
+    }),
+    JwtModule.register({}),
+  ],
+  controllers: [
+    HealthController,
+    AuthCodesController,
+    AuthController,
+    MeController,
+  ],
   providers: [
     ReadinessService,
     DatabaseService,
@@ -37,6 +54,12 @@ import { RedisService } from './redis/redis.service';
     RateLimitService,
     CodeSendReadinessService,
     AuthCodesService,
+    AccessTokenService,
+    SessionService,
+    PasswordHasherService,
+    RegistrationReplayService,
+    AuthRateLimitService,
+    AuthService,
     {
       provide: APP_PIPE,
       useClass: ZodValidationPipe,

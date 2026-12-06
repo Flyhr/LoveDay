@@ -31,8 +31,13 @@ interface ZodIssueLike {
 
 const SAFE_MESSAGES: Record<PublicErrorCode, string> = {
   VALIDATION_ERROR: '请求参数不合法',
+  INVALID_CODE: '验证码错误、已过期或已使用',
+  EMAIL_TAKEN: '邮箱已注册',
+  INVALID_CREDENTIALS: '邮箱或密码错误',
+  INVALID_REFRESH_TOKEN: '登录状态已失效，请重新登录',
   UNAUTHENTICATED: '登录状态已失效',
   NOT_FOUND: '资源不存在',
+  IDEMPOTENCY_CONFLICT: '相同幂等键对应了不同的请求',
   RATE_LIMITED: '请求过于频繁，请稍后重试',
   INTERNAL_ERROR: '服务器内部错误，请稍后重试',
   SERVICE_UNAVAILABLE: '服务暂时不可用，请稍后重试',
