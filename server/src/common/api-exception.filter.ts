@@ -1,0 +1,192 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  Injectable,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { ZodValidationException } from 'nestjs-zod';
+import { ApiError, PublicErrorCode } from './api-error';
+
+interface HttpResponse {
+  headersSent: boolean;
+  setHeader: (name: string, value: string) => void;
+  status: (statusCode: number) => HttpResponse;
+  json: (body: unknown) => void;
+}
+
+interface RequestWithLog {
+  id?: string;
+  log?: {
+    warn: (context: object, message: string) => void;
+    error: (context: object, message: string) => void;
+  };
+}
+
+interface ZodIssueLike {
+  path?: Array<string | number>;
+  message?: string;
+}
+
+const SAFE_MESSAGES: Record<PublicErrorCode, string> = {
+  VALIDATION_ERROR: '请求参数不合法',
+  UNAUTHENTICATED: '登录状态已失效',
+  NOT_FOUND: '资源不存在',
+  RATE_LIMITED: '请求过于频繁，请稍后重试',
+  INTERNAL_ERROR: '服务器内部错误，请稍后重试',
+  SERVICE_UNAVAILABLE: '服务暂时不可用，请稍后重试',
+};
+
+@Catch()
+@Injectable()
+export class ApiExceptionFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const context = host.switchToHttp();
+    const response = context.getResponse<HttpResponse>();
+    const request = context.getRequest<RequestWithLog>();
+    if (response.headersSent) {
+      return;
+    }
+
+    const requestId =
+      typeof request.id === 'string' && request.id.length > 0
+        ? request.id
+        : randomUUID();
+
+    let status = 500;
+    let code: PublicErrorCode = 'INTERNAL_ERROR';
+    let details: unknown;
+    let retryAfterSeconds: number | undefined;
+
+    if (exception instanceof ApiError) {
+      status = exception.status;
+      code = exception.code;
+      details = exception.details;
+      retryAfterSeconds = exception.retryAfterSeconds;
+    } else if (exception instanceof ZodValidationException) {
+      status = 400;
+      code = 'VALIDATION_ERROR';
+      details = validationDetails(exception);
+    } else if (exception instanceof HttpException) {
+      const mapped = mapHttpStatus(exception.getStatus());
+      status = mapped.status;
+      code = mapped.code;
+      if (status === 429 || status === 503) {
+        retryAfterSeconds = 1;
+      }
+    } else {
+      const clientStatus = httpStatusOf(exception);
+      if (clientStatus !== undefined && clientStatus >= 400 && clientStatus < 500) {
+        const mapped = mapHttpStatus(clientStatus);
+        status = mapped.status;
+        code = mapped.code;
+      }
+    }
+
+    if ((status === 429 || status === 503) && retryAfterSeconds === undefined) {
+      retryAfterSeconds = 1;
+    }
+
+    const message = SAFE_MESSAGES[code];
+    if (status >= 500 && status !== 503) {
+      request.log?.error(
+        {
+          status,
+          code,
+          errorName: errorName(exception),
+          errorCode: errorCode(exception),
+        },
+        'request failed with server error',
+      );
+    } else if (status === 503) {
+      request.log?.warn(
+        { status, code, errorName: errorName(exception) },
+        'request dependency unavailable',
+      );
+    } else if (status === 429) {
+      request.log?.warn(
+        { status, code, retryAfterSeconds },
+        'request rate limited',
+      );
+    }
+
+    if (retryAfterSeconds !== undefined) {
+      response.setHeader(
+        'Retry-After',
+        String(Math.max(1, Math.ceil(retryAfterSeconds))),
+      );
+    }
+
+    response.status(status).json({
+      code,
+      message,
+      requestId,
+      ...(details === undefined ? {} : { details }),
+    });
+  }
+}
+
+function validationDetails(exception: ZodValidationException): unknown {
+  const error = exception.getZodError() as { issues?: ZodIssueLike[] };
+  const issues = error.issues ?? [];
+  return {
+    issues: issues.map((issue) => ({
+      path: (issue.path ?? []).map(String).join('.'),
+      message: issue.message ?? 'invalid value',
+    })),
+  };
+}
+
+function httpStatusOf(exception: unknown): number | undefined {
+  if (exception === null || typeof exception !== 'object') {
+    return undefined;
+  }
+  const candidate =
+    (exception as { status?: unknown }).status ??
+    (exception as { statusCode?: unknown }).statusCode;
+  return typeof candidate === 'number' ? candidate : undefined;
+}
+
+function mapHttpStatus(status: number): {
+  status: number;
+  code: PublicErrorCode;
+} {
+  switch (status) {
+    case 400:
+      return { status: 400, code: 'VALIDATION_ERROR' };
+    case 401:
+      return { status: 401, code: 'UNAUTHENTICATED' };
+    case 403:
+      return { status: 404, code: 'NOT_FOUND' };
+    case 404:
+      return { status: 404, code: 'NOT_FOUND' };
+    case 413:
+    case 415:
+      return { status: 400, code: 'VALIDATION_ERROR' };
+    case 429:
+      return { status: 429, code: 'RATE_LIMITED' };
+    case 503:
+      return { status: 503, code: 'SERVICE_UNAVAILABLE' };
+    default:
+      return status >= 400 && status < 500
+        ? { status: 400, code: 'VALIDATION_ERROR' }
+        : { status: 500, code: 'INTERNAL_ERROR' };
+  }
+}
+
+function errorName(exception: unknown): string {
+  return exception instanceof Error ? exception.name : typeof exception;
+}
+
+function errorCode(exception: unknown): string | undefined {
+  if (
+    exception !== null &&
+    typeof exception === 'object' &&
+    'code' in exception &&
+    typeof (exception as { code?: unknown }).code === 'string'
+  ) {
+    return (exception as { code: string }).code;
+  }
+  return undefined;
+}
