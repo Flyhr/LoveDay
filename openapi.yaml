@@ -35,6 +35,8 @@ paths:
     post:
       operationId: sendCode
       summary: 发送注册或重置验证码；无论账号是否存在均返回202；challengeId 为随机标识。
+      description: |
+        202 表示请求已被接受，不代表该邮箱一定实际收到邮件。合资格时验证码、加密发件箱和 SEND_EMAIL 作业在同一事务写入；REGISTER 邮箱已存在或 RESET_PASSWORD 邮箱不存在时返回同形 202 CodeSent，但照常计入限流、不创建有效挑战、不入队、不投递。发码密钥、必需表或权限缺失时返回统一 503，不按邮箱资格区分。发码请求已计入限流后因依赖异常返回 503 时，保留已计次数和 60 秒冷却。SMTP 在成功入队后的短期不可用不回滚 202。
       security: []
       responses:
         '202':

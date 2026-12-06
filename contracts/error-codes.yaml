@@ -2,6 +2,9 @@ version: 1
 # 单一来源：API.md 的“错误”行、openapi.yaml 的 Error.code 枚举均以此为准。
 # 公共错误（VALIDATION_ERROR/UNAUTHENTICATED/RATE_LIMITED/INTERNAL_ERROR/SERVICE_UNAVAILABLE）
 # 仅在下列端点映射声明后返回。
+# POST /auth/codes 的 202 只表示请求已接受：REGISTER 邮箱已存在或 RESET_PASSWORD
+# 邮箱不存在时照常计入限流，但不建有效挑战、不入队、不投递。发码密钥、必需表或
+# 权限缺失时统一返回 503，不以 202/503 区分邮箱资格。发码请求已计入限流后返回 503 时，保留已计次数和 60 秒冷却。
 # SMTP 由发件箱 worker 投递；验证码请求已成功入队后，SMTP 暂不可用不使该请求返回 503。
 # 首次 413 保存原编辑请求摘要和确认挑战 24 小时；确认令牌 15 分钟，成功确认后失效。
 # 注册按挑战与 Idempotency-Key 绑定独立重放记录；只保存服务端密钥保护的请求摘要、会话关联、到期与认证加密响应，不把令牌写入 idempotency_keys.response_body。

@@ -16,14 +16,14 @@
 ├── test/                      # 可重复执行的测试和合成夹具；按需创建，当前不存在；local/ 不入库
 ├── docs/                      # 计划、评审、归档；本地保留，不提交
 ├── .tmp/                      # 临时文件；本地保留，不提交
-├── server/                    # NestJS API 最小工程（存活与就绪检查）
+├── server/                    # NestJS API（健康检查与验证码发放）
 ├── mobile/                    # Flutter 客户端（M0 创建）
 └── infra/                     # Compose、环境模板；Caddy 与部署配置待接入
     ├── compose.dev.yaml       # 本地开发依赖：PostgreSQL、Redis、MailHog、SeaweedFS
     └── .env.example           # 开发变量占位模板；真实 .env 不入库
 ```
 
-`infra/` 已提供本地依赖 Compose，`mobile/` 已包含 Flutter Android 最小工程。`server/` 已包含存活与就绪检查，worker、迁移及业务接口尚未实现。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
+`infra/` 已提供本地依赖 Compose，`mobile/` 已包含 Flutter Android 最小工程。`server/` 已包含存活、就绪和验证码发放接口，以及邮件 worker 和发件箱迁移。M0 验证本地开发环境，M1–M2 交付业务垂直切片。
 
 ## 职责
 
@@ -32,7 +32,7 @@
 | `openapi.yaml` | 接口路径、方法、请求/响应、状态码与 schema 的机器契约 |
 | `schema.sql` | 数据库基线 DDL；后续变更走迁移，不回头改历史 |
 | `contracts/error-codes.yaml` | 错误码、HTTP 状态、可重试性与用户动作 |
-| `server/` | 模块化单体 API（当前仅存活与就绪检查）；后台任务 worker、数据库迁移待实现 |
+| `server/` | 模块化单体 API、邮件 worker 和发件箱增量迁移 |
 | `mobile/` | Flutter Android 客户端；iOS 在 Android 验收后启动 |
 | `infra/` | Compose、环境模板；Caddy 与部署配置待接入 |
 | `script/` | 可复用的开发、检查、seed 脚本；按需创建，当前不存在 |
