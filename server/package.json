@@ -12,7 +12,9 @@
   "dependencies": {
     "@nestjs/common": "11.2.12",
     "@nestjs/core": "11.2.12",
+    "@nestjs/jwt": "11.0.2",
     "@nestjs/platform-express": "11.2.12",
+    "@node-rs/argon2": "2.2.2",
     "@redis/client": "6.4.0",
     "aws4fetch": "1.0.20",
     "kysely": "0.28.20",
