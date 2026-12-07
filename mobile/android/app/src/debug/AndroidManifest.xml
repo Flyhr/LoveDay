@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds only: allow cleartext HTTP to the adb reverse loopback
+         endpoint. Release builds keep the platform default of HTTPS only. -->
+    <application android:networkSecurityConfig="@xml/network_security_config" />
 </manifest>
