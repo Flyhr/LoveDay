@@ -8,6 +8,7 @@ class RetryActionButton extends StatefulWidget {
     required this.label,
     required this.onPressed,
     this.retryAfterSeconds,
+    this.retryAfterGeneration,
     this.primary = false,
     this.busy = false,
   });
@@ -15,6 +16,7 @@ class RetryActionButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
   final int? retryAfterSeconds;
+  final int? retryAfterGeneration;
   final bool primary;
   final bool busy;
 
@@ -40,7 +42,8 @@ class _RetryActionButtonState extends State<RetryActionButton> {
   @override
   void didUpdateWidget(RetryActionButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.retryAfterSeconds != widget.retryAfterSeconds) {
+    if (oldWidget.retryAfterSeconds != widget.retryAfterSeconds ||
+        oldWidget.retryAfterGeneration != widget.retryAfterGeneration) {
       _applyRetryAfter(widget.retryAfterSeconds);
     }
   }

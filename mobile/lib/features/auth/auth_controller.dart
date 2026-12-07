@@ -21,11 +21,14 @@ class AuthState {
     this.isLoadingUser = false,
     this.userError,
     this.userRetryAfterSeconds,
+    this.userRetryAfterGeneration,
     this.logoutError,
     this.logoutRetryAfterSeconds,
+    this.logoutRetryAfterGeneration,
     this.notice,
     this.restoreError,
     this.restoreRetryAfterSeconds,
+    this.restoreRetryAfterGeneration,
   });
 
   const AuthState.restoring() : this(status: AuthStatus.restoring);
@@ -38,25 +41,31 @@ class AuthState {
     bool isLoadingUser = false,
     String? userError,
     int? userRetryAfterSeconds,
+    int? userRetryAfterGeneration,
     String? logoutError,
     int? logoutRetryAfterSeconds,
+    int? logoutRetryAfterGeneration,
   }) : this(
          status: AuthStatus.authenticated,
          user: user,
          isLoadingUser: isLoadingUser,
          userError: userError,
          userRetryAfterSeconds: userRetryAfterSeconds,
+         userRetryAfterGeneration: userRetryAfterGeneration,
          logoutError: logoutError,
          logoutRetryAfterSeconds: logoutRetryAfterSeconds,
+         logoutRetryAfterGeneration: logoutRetryAfterGeneration,
        );
 
   const AuthState.restoreFailure({
     required String message,
     int? retryAfterSeconds,
+    int? retryAfterGeneration,
   }) : this(
          status: AuthStatus.restoreFailure,
          restoreError: message,
          restoreRetryAfterSeconds: retryAfterSeconds,
+         restoreRetryAfterGeneration: retryAfterGeneration,
        );
 
   final AuthStatus status;
@@ -64,11 +73,14 @@ class AuthState {
   final bool isLoadingUser;
   final String? userError;
   final int? userRetryAfterSeconds;
+  final int? userRetryAfterGeneration;
   final String? logoutError;
   final int? logoutRetryAfterSeconds;
+  final int? logoutRetryAfterGeneration;
   final String? notice;
   final String? restoreError;
   final int? restoreRetryAfterSeconds;
+  final int? restoreRetryAfterGeneration;
 
   bool get isAuthenticated => status == AuthStatus.authenticated;
 }
@@ -124,6 +136,8 @@ class AuthController extends Notifier<AuthState> {
   Future<String>? _refreshFuture;
   Future<void>? _meFuture;
   PendingRegistration? _pendingRegistration;
+  int _registrationEpoch = 0;
+  int _retryAfterGeneration = 0;
   int _epoch = 0;
   bool _operationInProgress = false;
   bool _started = false;
@@ -189,6 +203,9 @@ class AuthController extends Notifier<AuthState> {
           state = AuthState.restoreFailure(
             message: error.message,
             retryAfterSeconds: error.retryAfterSeconds,
+            retryAfterGeneration: _nextRetryAfterGeneration(
+              error.retryAfterSeconds,
+            ),
           );
           return;
         }
@@ -232,12 +249,15 @@ class AuthController extends Notifier<AuthState> {
           challengeId: sent.challengeId,
           savedAt: DateTime.now().toUtc(),
         );
+        final registrationEpoch = ++_registrationEpoch;
         try {
           await _store.saveRegistration(pending);
         } on SessionStorageException {
           return AuthOperationResult.failure(message: '无法保存注册状态，请重试');
         }
-        _pendingRegistration = pending;
+        if (registrationEpoch == _registrationEpoch) {
+          _pendingRegistration = pending;
+        }
       }
       return AuthOperationResult.success(codeSent: sent);
     } on ApiException catch (error) {
@@ -245,6 +265,15 @@ class AuthController extends Notifier<AuthState> {
         message: error.message,
         retryAfterSeconds: error.retryAfterSeconds,
       );
+    }
+  }
+
+  Future<String?> loadRegistrationChallengeId() async {
+    try {
+      final pending = await _loadPendingRegistration();
+      return pending?.challengeId;
+    } on SessionStorageException {
+      return null;
     }
   }
 
@@ -296,6 +325,7 @@ class AuthController extends Notifier<AuthState> {
       if (!applied) {
         return AuthOperationResult.failure(message: '无法安全保存登录状态，请重试');
       }
+      _registrationEpoch++;
       _pendingRegistration = null;
       return AuthOperationResult.success();
     });
@@ -382,8 +412,12 @@ class AuthController extends Notifier<AuthState> {
             isLoadingUser: current.isLoadingUser,
             userError: current.userError,
             userRetryAfterSeconds: current.userRetryAfterSeconds,
+            userRetryAfterGeneration: current.userRetryAfterGeneration,
             logoutError: message,
             logoutRetryAfterSeconds: error.retryAfterSeconds,
+            logoutRetryAfterGeneration: _nextRetryAfterGeneration(
+              error.retryAfterSeconds,
+            ),
           );
         }
         return AuthOperationResult.failure(
@@ -432,6 +466,7 @@ class AuthController extends Notifier<AuthState> {
       isLoadingUser: true,
       logoutError: previous.logoutError,
       logoutRetryAfterSeconds: previous.logoutRetryAfterSeconds,
+      logoutRetryAfterGeneration: previous.logoutRetryAfterGeneration,
     );
 
     try {
@@ -444,6 +479,7 @@ class AuthController extends Notifier<AuthState> {
         user: user,
         logoutError: current.logoutError,
         logoutRetryAfterSeconds: current.logoutRetryAfterSeconds,
+        logoutRetryAfterGeneration: current.logoutRetryAfterGeneration,
       );
     } on ApiException catch (error) {
       if (epoch != _epoch || state.status != AuthStatus.authenticated) {
@@ -454,8 +490,12 @@ class AuthController extends Notifier<AuthState> {
         user: current.user,
         userError: error.message,
         userRetryAfterSeconds: error.retryAfterSeconds,
+        userRetryAfterGeneration: _nextRetryAfterGeneration(
+          error.retryAfterSeconds,
+        ),
         logoutError: current.logoutError,
         logoutRetryAfterSeconds: current.logoutRetryAfterSeconds,
+        logoutRetryAfterGeneration: current.logoutRetryAfterGeneration,
       );
     }
   }
@@ -623,6 +663,7 @@ class AuthController extends Notifier<AuthState> {
 
   void _discardSession({String? notice}) {
     _epoch++;
+    _registrationEpoch++;
     _accessToken = null;
     _refreshFuture = null;
     _meFuture = null;
@@ -644,11 +685,16 @@ class AuthController extends Notifier<AuthState> {
       return cached;
     }
 
+    final registrationEpoch = _registrationEpoch;
     final record = await _store.read();
+    if (registrationEpoch != _registrationEpoch) {
+      return null;
+    }
     final pending = record.registration;
     if (pending == null || pending.isExpired) {
       _pendingRegistration = null;
       if (pending != null) {
+        _registrationEpoch++;
         try {
           await _store.clearRegistration();
         } on SessionStorageException {
@@ -662,6 +708,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> _clearPendingRegistration() async {
+    _registrationEpoch++;
     _pendingRegistration = null;
     try {
       await _store.clearRegistration();
@@ -704,6 +751,13 @@ class AuthController extends Notifier<AuthState> {
     final random = Random.secure();
     final bytes = List<int>.generate(24, (_) => random.nextInt(256));
     return base64Url.encode(bytes).replaceAll('=', '');
+  }
+
+  int? _nextRetryAfterGeneration(int? retryAfterSeconds) {
+    if (retryAfterSeconds == null) {
+      return null;
+    }
+    return ++_retryAfterGeneration;
   }
 
   String _logoutFailureMessage(ApiException error) {

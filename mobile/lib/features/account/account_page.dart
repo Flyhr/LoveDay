@@ -66,6 +66,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                     primary: true,
                     busy: _loggingOut,
                     retryAfterSeconds: auth.logoutRetryAfterSeconds,
+                    retryAfterGeneration: auth.logoutRetryAfterGeneration,
                     onPressed: _logout,
                   ),
                 ],
@@ -117,6 +118,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               child: RetryActionButton(
                 label: '重试',
                 retryAfterSeconds: auth.userRetryAfterSeconds,
+                retryAfterGeneration: auth.userRetryAfterGeneration,
                 onPressed: _retryProfile,
               ),
             ),
@@ -146,6 +148,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                 label: '重试',
                 primary: true,
                 retryAfterSeconds: auth.userRetryAfterSeconds,
+                retryAfterGeneration: auth.userRetryAfterGeneration,
                 onPressed: _retryProfile,
               ),
             ],

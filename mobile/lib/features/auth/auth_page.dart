@@ -29,12 +29,14 @@ class _AuthPageState extends ConsumerState<AuthPage> {
   bool _messageIsError = true;
   String? _registerChallengeId;
   String? _resetChallengeId;
+  int _registerChallengeEpoch = 0;
   DateTime? _submitBlockedUntil;
   DateTime? _resendBlockedUntil;
   Timer? _ticker;
 
   @override
   void dispose() {
+    _registerChallengeEpoch++;
     _ticker?.cancel();
     _email.dispose();
     _password.dispose();
@@ -94,6 +96,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                     label: '重试',
                     primary: true,
                     retryAfterSeconds: auth.restoreRetryAfterSeconds,
+                    retryAfterGeneration: auth.restoreRetryAfterGeneration,
                     onPressed: () {
                       ref
                           .read(authControllerProvider.notifier)
@@ -368,10 +371,6 @@ class _AuthPageState extends ConsumerState<AuthPage> {
       _showError('请输入验证码');
       return;
     }
-    if (_mode == _AuthMode.register && _registerChallengeId == null) {
-      _showError('请先获取验证码');
-      return;
-    }
     if (_mode == _AuthMode.reset && _resetChallengeId == null) {
       _showError('请先获取验证码');
       return;
@@ -442,12 +441,14 @@ class _AuthPageState extends ConsumerState<AuthPage> {
         );
       }
       if (result.emailTaken) {
+        _registerChallengeEpoch++;
         _mode = _AuthMode.login;
         _password.clear();
         _code.clear();
         _registerChallengeId = null;
       }
       if (result.idempotencyConflict) {
+        _registerChallengeEpoch++;
         _code.clear();
         _registerChallengeId = null;
       }
@@ -486,6 +487,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
         _sendingCode = false;
         final challengeId = result.codeSent!.challengeId;
         if (purpose == CodePurpose.register) {
+          _registerChallengeEpoch++;
           _registerChallengeId = challengeId;
         } else {
           _resetChallengeId = challengeId;
@@ -517,6 +519,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
     if (_submitting || _sendingCode || mode == _mode) {
       return;
     }
+    final registerChallengeEpoch = ++_registerChallengeEpoch;
     setState(() {
       _mode = mode;
       _password.clear();
@@ -530,6 +533,25 @@ class _AuthPageState extends ConsumerState<AuthPage> {
     });
     _ticker?.cancel();
     _ticker = null;
+    if (mode == _AuthMode.register) {
+      unawaited(_loadRegisterChallenge(registerChallengeEpoch));
+    }
+  }
+
+  Future<void> _loadRegisterChallenge(int registerChallengeEpoch) async {
+    final challengeId = await ref
+        .read(authControllerProvider.notifier)
+        .loadRegistrationChallengeId();
+    if (!mounted ||
+        registerChallengeEpoch != _registerChallengeEpoch ||
+        _mode != _AuthMode.register ||
+        _registerChallengeId != null ||
+        challengeId == null) {
+      return;
+    }
+    setState(() {
+      _registerChallengeId = challengeId;
+    });
   }
 
   void _showError(String message) {
