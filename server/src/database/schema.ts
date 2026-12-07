@@ -12,6 +12,23 @@ export type JobKind =
 
 export type JobStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
 
+export type NotebookKind = 'PERSONAL' | 'COUPLE';
+
+export interface NotebooksTable {
+  id: string;
+  kind: NotebookKind;
+  owner_user_id: string | null;
+  version: number;
+  created_at: Date;
+  archived_at: Date | null;
+}
+
+export interface NotebookMembersTable {
+  notebook_id: string;
+  user_id: string;
+  joined_at: Date;
+}
+
 export interface UsersTable {
   id: string;
   email_normalized: string;
@@ -82,6 +99,8 @@ export interface Database {
   users: UsersTable;
   verification_codes: VerificationCodesTable;
   sessions: SessionsTable;
+  notebooks: NotebooksTable;
+  notebook_members: NotebookMembersTable;
   registration_idempotency: RegistrationIdempotencyTable;
   email_outbox: EmailOutboxTable;
   jobs: JobsTable;

@@ -20,6 +20,8 @@ import { ApiExceptionFilter } from './common/api-exception.filter';
 import { DatabaseService } from './database/database.service';
 import { HealthController } from './health/health.controller';
 import { ReadinessService } from './health/readiness.service';
+import { NotebooksController } from './notebooks/notebooks.controller';
+import { NotebooksService } from './notebooks/notebooks.service';
 import { RedisService } from './redis/redis.service';
 
 @Module({
@@ -46,6 +48,7 @@ import { RedisService } from './redis/redis.service';
     AuthCodesController,
     AuthController,
     MeController,
+    NotebooksController,
   ],
   providers: [
     ReadinessService,
@@ -60,6 +63,7 @@ import { RedisService } from './redis/redis.service';
     RegistrationReplayService,
     AuthRateLimitService,
     AuthService,
+    NotebooksService,
     {
       provide: APP_PIPE,
       useClass: ZodValidationPipe,

@@ -173,6 +173,18 @@ export class AuthService {
             })
             .execute();
 
+          await transaction
+            .insertInto('notebooks')
+            .values({
+              id: randomUUID(),
+              kind: 'PERSONAL',
+              owner_user_id: userId,
+              version: 1,
+              created_at: now,
+              archived_at: null,
+            })
+            .execute();
+
           const session = await this.sessions.createInitial(
             transaction,
             userId,
@@ -551,7 +563,7 @@ export class AuthService {
     };
   }
 
-  private async authenticate(
+  async authenticate(
     authorization: string | undefined,
   ): Promise<AccessTokenIdentity> {
     const token = parseBearerToken(authorization);

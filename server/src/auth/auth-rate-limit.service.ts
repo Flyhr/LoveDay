@@ -68,6 +68,7 @@ const RESET_WINDOW_SECONDS = 3_600;
 const LOGIN_WINDOW_SECONDS = 900;
 const REFRESH_WINDOW_SECONDS = 60;
 const ME_WINDOW_SECONDS = 60;
+const NOTEBOOKS_WINDOW_SECONDS = 60;
 
 @Injectable()
 export class AuthRateLimitService {
@@ -168,6 +169,19 @@ export class AuthRateLimitService {
         },
       ],
       ME_WINDOW_SECONDS,
+    );
+  }
+
+  async consumeNotebooks(userId: string): Promise<void> {
+    const key = this.readRateLimitKey();
+    await this.consume(
+      [
+        {
+          key: `auth:notebooks:user:${hmac(key, `notebooks-user:${userId}`)}`,
+          limit: 120,
+        },
+      ],
+      NOTEBOOKS_WINDOW_SECONDS,
     );
   }
 

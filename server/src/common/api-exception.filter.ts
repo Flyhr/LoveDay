@@ -37,6 +37,7 @@ const SAFE_MESSAGES: Record<PublicErrorCode, string> = {
   INVALID_REFRESH_TOKEN: '登录状态已失效，请重新登录',
   UNAUTHENTICATED: '登录状态已失效',
   NOT_FOUND: '资源不存在',
+  INVALID_CURSOR: '分页游标无效，请从第一页重新加载',
   IDEMPOTENCY_CONFLICT: '相同幂等键对应了不同的请求',
   RATE_LIMITED: '请求过于频繁，请稍后重试',
   INTERNAL_ERROR: '服务器内部错误，请稍后重试',

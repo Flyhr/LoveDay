@@ -6,6 +6,7 @@ export type PublicErrorCode =
   | 'INVALID_REFRESH_TOKEN'
   | 'UNAUTHENTICATED'
   | 'NOT_FOUND'
+  | 'INVALID_CURSOR'
   | 'IDEMPOTENCY_CONFLICT'
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
@@ -60,6 +61,14 @@ export function invalidRefreshToken(): ApiError {
 
 export function unauthenticated(): ApiError {
   return new ApiError('UNAUTHENTICATED', 401, '登录状态已失效');
+}
+
+export function invalidCursor(): ApiError {
+  return new ApiError(
+    'INVALID_CURSOR',
+    400,
+    '分页游标无效，请从第一页重新加载',
+  );
 }
 
 export function idempotencyConflict(): ApiError {
