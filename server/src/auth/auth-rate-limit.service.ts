@@ -69,6 +69,7 @@ const LOGIN_WINDOW_SECONDS = 900;
 const REFRESH_WINDOW_SECONDS = 60;
 const ME_WINDOW_SECONDS = 60;
 const NOTEBOOKS_WINDOW_SECONDS = 60;
+const ENTRIES_WINDOW_SECONDS = 60;
 
 @Injectable()
 export class AuthRateLimitService {
@@ -182,6 +183,19 @@ export class AuthRateLimitService {
         },
       ],
       NOTEBOOKS_WINDOW_SECONDS,
+    );
+  }
+
+  async consumeEntries(userId: string): Promise<void> {
+    const key = this.readRateLimitKey();
+    await this.consume(
+      [
+        {
+          key: `auth:entries:user:${hmac(key, `entries-user:${userId}`)}`,
+          limit: 120,
+        },
+      ],
+      ENTRIES_WINDOW_SECONDS,
     );
   }
 

@@ -40,6 +40,20 @@ export interface UsersTable {
   updated_at: Date;
 }
 
+export interface EntriesTable {
+  id: string;
+  notebook_id: string;
+  author_user_id: string | null;
+  record_date: string;
+  title: string;
+  body: string;
+  version: number;
+  created_at: Date;
+  updated_at: Date;
+  deleted_at: Date | null;
+  purge_after: Date | null;
+}
+
 export interface VerificationCodesTable {
   id: string;
   email_normalized: string;
@@ -73,6 +87,15 @@ export interface RegistrationIdempotencyTable {
   created_at: Date;
 }
 
+export interface IdempotencyKeysTable {
+  user_id: string;
+  key: string;
+  request_hash: string;
+  response_status: number | null;
+  response_body: unknown;
+  expires_at: Date;
+}
+
 export interface EmailOutboxTable {
   id: string;
   challenge_id: string;
@@ -101,6 +124,8 @@ export interface Database {
   sessions: SessionsTable;
   notebooks: NotebooksTable;
   notebook_members: NotebookMembersTable;
+  entries: EntriesTable;
+  idempotency_keys: IdempotencyKeysTable;
   registration_idempotency: RegistrationIdempotencyTable;
   email_outbox: EmailOutboxTable;
   jobs: JobsTable;

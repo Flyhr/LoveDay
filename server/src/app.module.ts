@@ -18,6 +18,9 @@ import { RegistrationReplayService } from './auth/registration-replay.service';
 import { SessionService } from './auth/session.service';
 import { ApiExceptionFilter } from './common/api-exception.filter';
 import { DatabaseService } from './database/database.service';
+import { CalendarController } from './entries/calendar.controller';
+import { EntriesController } from './entries/entries.controller';
+import { EntriesService } from './entries/entries.service';
 import { HealthController } from './health/health.controller';
 import { ReadinessService } from './health/readiness.service';
 import { NotebooksController } from './notebooks/notebooks.controller';
@@ -49,6 +52,8 @@ import { RedisService } from './redis/redis.service';
     AuthController,
     MeController,
     NotebooksController,
+    EntriesController,
+    CalendarController,
   ],
   providers: [
     ReadinessService,
@@ -64,6 +69,7 @@ import { RedisService } from './redis/redis.service';
     AuthRateLimitService,
     AuthService,
     NotebooksService,
+    EntriesService,
     {
       provide: APP_PIPE,
       useClass: ZodValidationPipe,

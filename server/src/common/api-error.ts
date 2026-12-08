@@ -7,6 +7,11 @@ export type PublicErrorCode =
   | 'UNAUTHENTICATED'
   | 'NOT_FOUND'
   | 'INVALID_CURSOR'
+  | 'VERSION_CONFLICT'
+  | 'MEDIA_NOT_READY'
+  | 'ENTRY_NOT_DELETED'
+  | 'PURGE_EXPIRED'
+  | 'CONFIRMATION_INVALID'
   | 'IDEMPOTENCY_CONFLICT'
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
@@ -61,6 +66,30 @@ export function invalidRefreshToken(): ApiError {
 
 export function unauthenticated(): ApiError {
   return new ApiError('UNAUTHENTICATED', 401, '登录状态已失效');
+}
+
+export function notFound(): ApiError {
+  return new ApiError('NOT_FOUND', 404, '资源不存在');
+}
+
+export function versionConflict(): ApiError {
+  return new ApiError('VERSION_CONFLICT', 409, '版本冲突，请重新加载后再提交');
+}
+
+export function mediaNotReady(): ApiError {
+  return new ApiError('MEDIA_NOT_READY', 409, '附件尚未就绪，暂不能引用');
+}
+
+export function entryNotDeleted(): ApiError {
+  return new ApiError('ENTRY_NOT_DELETED', 409, '日记不在最近删除中');
+}
+
+export function purgeExpired(): ApiError {
+  return new ApiError('PURGE_EXPIRED', 410, '日记已超过可恢复期限');
+}
+
+export function confirmationInvalid(): ApiError {
+  return new ApiError('CONFIRMATION_INVALID', 409, '确认信息无效或已过期');
 }
 
 export function invalidCursor(): ApiError {
