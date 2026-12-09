@@ -11,8 +11,6 @@ export interface CreatedSession {
   id: string;
   familyId: string;
   refreshToken: string;
-  expiresAt: Date;
-  absoluteExpiresAt: Date;
 }
 
 @Injectable()
@@ -60,8 +58,6 @@ export class SessionService {
       id,
       familyId,
       refreshToken,
-      expiresAt: absoluteExpiresAt,
-      absoluteExpiresAt,
     };
   }
 
@@ -104,8 +100,6 @@ export class SessionService {
       id,
       familyId: session.family_id,
       refreshToken,
-      expiresAt,
-      absoluteExpiresAt: session.absolute_expires_at,
     };
   }
 
