@@ -32,15 +32,22 @@ class ApiClient {
 
   Future<Map<String, Object?>> getJson(
     String path, {
+    Map<String, String>? queryParameters,
     bool authenticated = true,
   }) async {
-    final data = await _request('GET', path, authenticated: authenticated);
+    final data = await _request(
+      'GET',
+      path,
+      queryParameters: queryParameters,
+      authenticated: authenticated,
+    );
     return _asJsonMap(data);
   }
 
   Future<Map<String, Object?>> postJson(
     String path, {
     Object? body,
+    Map<String, String>? queryParameters,
     bool authenticated = true,
     bool allowRefresh = true,
     Map<String, String>? headers,
@@ -49,11 +56,49 @@ class ApiClient {
       'POST',
       path,
       body: body,
+      queryParameters: queryParameters,
       authenticated: authenticated,
       allowRefresh: allowRefresh,
       headers: headers,
     );
     return _asJsonMap(data);
+  }
+
+  Future<Map<String, Object?>> putJson(
+    String path, {
+    Object? body,
+    Map<String, String>? queryParameters,
+    bool authenticated = true,
+    bool allowRefresh = true,
+    Map<String, String>? headers,
+  }) async {
+    final data = await _request(
+      'PUT',
+      path,
+      body: body,
+      queryParameters: queryParameters,
+      authenticated: authenticated,
+      allowRefresh: allowRefresh,
+      headers: headers,
+    );
+    return _asJsonMap(data);
+  }
+
+  Future<void> deleteNoContent(
+    String path, {
+    Map<String, String>? queryParameters,
+    bool authenticated = true,
+    bool allowRefresh = true,
+    Map<String, String>? headers,
+  }) async {
+    await _request(
+      'DELETE',
+      path,
+      queryParameters: queryParameters,
+      authenticated: authenticated,
+      allowRefresh: allowRefresh,
+      headers: headers,
+    );
   }
 
   Future<void> postNoContent(
@@ -77,6 +122,7 @@ class ApiClient {
     String method,
     String path, {
     Object? body,
+    Map<String, String>? queryParameters,
     bool authenticated = true,
     bool allowRefresh = true,
     Map<String, String>? headers,
@@ -89,6 +135,7 @@ class ApiClient {
         final response = await _dio.request<dynamic>(
           path,
           data: body,
+          queryParameters: queryParameters,
           options: Options(
             method: method,
             headers: {
@@ -134,12 +181,6 @@ class ApiClient {
   ApiException _toApiException(DioException error) {
     final response = error.response;
     if (response == null) {
-      if (error.type == DioExceptionType.cancel) {
-        return const ApiException(
-          code: ApiErrorCode.invalidResponse,
-          message: '请求已取消',
-        );
-      }
       return const ApiException(
         code: ApiErrorCode.network,
         message: '网络不可用，请检查连接后重试',
@@ -194,6 +235,14 @@ class ApiClient {
         return '登录已失效，请重新登录';
       case ApiErrorCode.notFound:
         return '内容不存在';
+      case ApiErrorCode.invalidCursor:
+        return '列表已变化，请重新加载';
+      case ApiErrorCode.versionConflict:
+        return '内容已更新，请重新加载后再试';
+      case ApiErrorCode.entryNotDeleted:
+        return '日记未删除，无需恢复';
+      case ApiErrorCode.purgeExpired:
+        return '日记已超过可恢复期限';
       case ApiErrorCode.idempotencyConflict:
         return '请求状态已变化，请重新获取验证码';
       case ApiErrorCode.rateLimited:

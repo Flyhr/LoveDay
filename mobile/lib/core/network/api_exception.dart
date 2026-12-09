@@ -6,6 +6,10 @@ abstract final class ApiErrorCode {
   static const invalidRefreshToken = 'INVALID_REFRESH_TOKEN';
   static const unauthenticated = 'UNAUTHENTICATED';
   static const notFound = 'NOT_FOUND';
+  static const invalidCursor = 'INVALID_CURSOR';
+  static const versionConflict = 'VERSION_CONFLICT';
+  static const entryNotDeleted = 'ENTRY_NOT_DELETED';
+  static const purgeExpired = 'PURGE_EXPIRED';
   static const idempotencyConflict = 'IDEMPOTENCY_CONFLICT';
   static const rateLimited = 'RATE_LIMITED';
   static const internalError = 'INTERNAL_ERROR';

@@ -41,7 +41,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
 
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
-      appBar: AppBar(title: const Text('账号'), automaticallyImplyLeading: false),
+      appBar: AppBar(title: const Text('账号')),
       body: SafeArea(
         child: Column(
           children: [
@@ -161,6 +161,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   Widget _loadingScaffold() {
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
+      appBar: AppBar(title: const Text('账号')),
       body: SafeArea(child: _centeredLoading()),
     );
   }

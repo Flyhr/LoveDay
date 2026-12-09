@@ -54,7 +54,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
       return _restoreFailureScaffold(auth);
     }
     if (auth.isAuthenticated) {
-      return _loadingScaffold('正在进入账号');
+      return _loadingScaffold('正在进入');
     }
     return _formScaffold(auth);
   }

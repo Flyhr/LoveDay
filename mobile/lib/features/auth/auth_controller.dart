@@ -126,6 +126,10 @@ final authControllerProvider = NotifierProvider<AuthController, AuthState>(
   AuthController.new,
 );
 
+final sharedApiClientProvider = Provider<ApiClient>((ref) {
+  return ref.watch(authControllerProvider.notifier).apiClient;
+});
+
 class AuthController extends Notifier<AuthState> {
   late final AppConfig _config;
   late final SessionStore _store;
@@ -159,6 +163,8 @@ class AuthController extends Notifier<AuthState> {
     }
     return const AuthState.restoring();
   }
+
+  ApiClient get apiClient => _apiClient;
 
   Future<void> restoreSession() async {
     if (_operationInProgress) {
