@@ -1,8 +1,7 @@
 class CodeSent {
-  const CodeSent({required this.challengeId, required this.expiresIn});
+  const CodeSent({required this.challengeId});
 
   final String challengeId;
-  final int expiresIn;
 
   factory CodeSent.fromJson(Map<String, Object?> json) {
     final challengeId = json['challengeId'];
@@ -10,22 +9,15 @@ class CodeSent {
     if (challengeId is! String || challengeId.isEmpty || expiresIn != 600) {
       throw const FormatException('Invalid CodeSent response.');
     }
-    return CodeSent(challengeId: challengeId, expiresIn: 600);
+    return CodeSent(challengeId: challengeId);
   }
 }
 
 class TokenPair {
-  const TokenPair({
-    required this.accessToken,
-    required this.refreshToken,
-    required this.tokenType,
-    required this.expiresIn,
-  });
+  const TokenPair({required this.accessToken, required this.refreshToken});
 
   final String accessToken;
   final String refreshToken;
-  final String tokenType;
-  final int expiresIn;
 
   factory TokenPair.fromJson(Map<String, Object?> json) {
     final accessToken = json['accessToken'];
@@ -40,29 +32,16 @@ class TokenPair {
         expiresIn != 900) {
       throw const FormatException('Invalid TokenPair response.');
     }
-    return TokenPair(
-      accessToken: accessToken,
-      refreshToken: refreshToken,
-      tokenType: 'Bearer',
-      expiresIn: 900,
-    );
+    return TokenPair(accessToken: accessToken, refreshToken: refreshToken);
   }
 }
 
 class User {
-  const User({
-    required this.id,
-    required this.email,
-    required this.displayName,
-    required this.version,
-    required this.createdAt,
-  });
+  const User({required this.id, required this.email, required this.displayName});
 
   final String id;
   final String email;
   final String displayName;
-  final int version;
-  final DateTime createdAt;
 
   factory User.fromJson(Map<String, Object?> json) {
     final id = json['id'];
@@ -81,17 +60,11 @@ class User {
       throw const FormatException('Invalid User response.');
     }
 
-    final parsedCreatedAt = DateTime.tryParse(createdAt);
-    if (parsedCreatedAt == null) {
+    // createdAt 仅校验，客户端暂不消费。
+    if (DateTime.tryParse(createdAt) == null) {
       throw const FormatException('Invalid User response.');
     }
 
-    return User(
-      id: id,
-      email: email,
-      displayName: displayName,
-      version: version,
-      createdAt: parsedCreatedAt,
-    );
+    return User(id: id, email: email, displayName: displayName);
   }
 }

@@ -9,8 +9,6 @@ class AppConfig {
 
   final Uri apiOrigin;
 
-  String get apiBaseUrl => apiOrigin.toString();
-
   factory AppConfig.fromEnvironment() {
     final raw = lovedayApiBaseUrl;
     if (raw.isEmpty || raw.trim() != raw) {
