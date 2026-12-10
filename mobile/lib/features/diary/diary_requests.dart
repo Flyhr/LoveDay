@@ -88,13 +88,25 @@ class EntryUpdateRequest {
   }
 }
 
+/// 生成不带填充的 base64url 随机 token（幂等键、草稿文件/密钥标识共用）。
+String newOpaqueToken(int byteCount) {
+  final random = Random.secure();
+  final bytes = List<int>.generate(byteCount, (_) => random.nextInt(256));
+  return base64Url.encode(bytes).replaceAll('=', '');
+}
+
 class EntryIdempotencyKey {
   const EntryIdempotencyKey._(this.value);
 
   factory EntryIdempotencyKey.generate() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(24, (_) => random.nextInt(256));
-    return EntryIdempotencyKey._(base64Url.encode(bytes).replaceAll('=', ''));
+    return EntryIdempotencyKey._(newOpaqueToken(24));
+  }
+
+  factory EntryIdempotencyKey.fromValue(String value) {
+    if (value.length < 16 || value.length > 128) {
+      throw const FormatException('Invalid idempotency key.');
+    }
+    return EntryIdempotencyKey._(value);
   }
 
   final String value;

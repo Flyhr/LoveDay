@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
+import '../drafts/draft_presentation.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'auth_api.dart';
 import 'auth_controller.dart';
 
@@ -47,33 +49,45 @@ class _AuthPageState extends ConsumerState<AuthPage> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    final drafts = ref.watch(draftSyncControllerProvider);
     if (auth.status == AuthStatus.restoring) {
-      return _loadingScaffold('正在恢复登录状态');
+      return _loadingScaffold('正在恢复登录状态', drafts: drafts);
     }
     if (auth.status == AuthStatus.restoreFailure) {
-      return _restoreFailureScaffold(auth);
+      return _restoreFailureScaffold(auth, drafts);
     }
     if (auth.isAuthenticated) {
       return _loadingScaffold('正在进入');
     }
-    return _formScaffold(auth);
+    return _formScaffold(auth, drafts);
   }
 
-  Widget _loadingScaffold(String semanticsLabel) {
+  Widget _loadingScaffold(String semanticsLabel, {DraftSessionState? drafts}) {
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
       body: SafeArea(
         child: Center(
-          child: Semantics(
-            label: semanticsLabel,
-            child: const CircularProgressIndicator(color: LoveDayColors.purple),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                label: semanticsLabel,
+                child: const CircularProgressIndicator(
+                  color: LoveDayColors.purple,
+                ),
+              ),
+              if (drafts?.canOpenDrafts == true) ...[
+                const SizedBox(height: 16),
+                const LocalDraftsButton(),
+              ],
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _restoreFailureScaffold(AuthState auth) {
+  Widget _restoreFailureScaffold(AuthState auth, DraftSessionState drafts) {
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
       body: SafeArea(
@@ -103,6 +117,10 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                           .restoreSession();
                     },
                   ),
+                  if (drafts.canOpenDrafts) ...[
+                    const SizedBox(height: 8),
+                    const LocalDraftsButton(),
+                  ],
                 ],
               ),
             ),
@@ -112,7 +130,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
     );
   }
 
-  Widget _formScaffold(AuthState auth) {
+  Widget _formScaffold(AuthState auth, DraftSessionState drafts) {
     final isLogin = _mode == _AuthMode.login;
     final needsCode = !isLogin;
     final submitRemaining = _secondsUntil(_submitBlockedUntil);
@@ -264,7 +282,10 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                           Wrap(
                             alignment: WrapAlignment.center,
                             spacing: 8,
-                            children: _secondaryActions(busy),
+                            children: _secondaryActions(
+                              busy,
+                              drafts.canOpenDrafts,
+                            ),
                           ),
                         ],
                       ),
@@ -279,9 +300,13 @@ class _AuthPageState extends ConsumerState<AuthPage> {
     );
   }
 
-  List<Widget> _secondaryActions(bool busy) {
+  List<Widget> _secondaryActions(bool busy, bool canOpenDrafts) {
+    final actions = <Widget>[];
+    if (canOpenDrafts && _mode == _AuthMode.login) {
+      actions.add(const LocalDraftsButton());
+    }
     if (_mode == _AuthMode.login) {
-      return [
+      actions.addAll([
         TextButton(
           onPressed: busy ? null : () => _switchMode(_AuthMode.register),
           child: const Text('注册账号'),
@@ -290,14 +315,16 @@ class _AuthPageState extends ConsumerState<AuthPage> {
           onPressed: busy ? null : () => _switchMode(_AuthMode.reset),
           child: const Text('忘记密码'),
         ),
-      ];
+      ]);
+      return actions;
     }
-    return [
+    actions.add(
       TextButton(
         onPressed: busy ? null : () => _switchMode(_AuthMode.login),
         child: const Text('返回登录'),
       ),
-    ];
+    );
+    return actions;
   }
 
   String _titleForMode() {

@@ -5,6 +5,7 @@ import 'app/app_providers.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/config/app_config.dart';
+import 'features/drafts/draft_sync_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +35,7 @@ class LoveDayApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.read(draftSyncControllerProvider);
     return MaterialApp.router(
       title: '恋爱日记',
       debugShowCheckedModeBanner: false,

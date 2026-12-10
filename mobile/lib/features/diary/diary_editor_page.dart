@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,11 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../drafts/draft_dialogs.dart';
+import '../drafts/draft_models.dart';
+import '../drafts/draft_presentation.dart';
+import '../drafts/draft_store.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
 import 'diary_month_grid.dart';
 import 'diary_repository.dart';
-import 'diary_requests.dart';
 import 'diary_signals.dart';
 
 class DiaryEditorPage extends ConsumerStatefulWidget {
@@ -29,7 +30,6 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _bodyController = TextEditingController();
 
-  Notebook? _notebook;
   bool _loading = true;
   bool _loadUnavailable = false;
   ApiException? _loadError;
@@ -37,6 +37,9 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   int? _loadRetryAfterSeconds;
   int _loadRetryAfterGeneration = 0;
 
+  String? _notebookId;
+  String? _draftId;
+  PendingSyncItem? _draftPending;
   IsoDate? _recordDate;
   IsoDate? _originalRecordDate;
   int? _version;
@@ -50,9 +53,6 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   bool _conflict = false;
   bool _allowPop = false;
   String? _saveError;
-  int? _retryAfterSeconds;
-  int _retryAfterGeneration = 0;
-  _PendingWrite? _pendingWrite;
 
   @override
   void initState() {
@@ -80,6 +80,24 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
         return;
       }
       _clearForSessionChange();
+    });
+    ref.listen<DraftStore?>(
+      draftSyncControllerProvider.select((session) => session.store),
+      (previous, next) {
+        if (previous == next || !mounted) {
+          return;
+        }
+        _load();
+      },
+    );
+    ref.listen<DraftSessionState>(draftSyncControllerProvider, (
+      previous,
+      next,
+    ) {
+      if (previous?.syncing != true || next.syncing || _saving || !mounted) {
+        return;
+      }
+      _handleSyncFinished();
     });
 
     if (_loading) {
@@ -125,42 +143,35 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _ownershipCard(),
+                      DraftOwnershipCard(
+                        recordDate: _recordDate,
+                        onPickDate: _saving || _reloading ? null : _pickDate,
+                      ),
                       if (_conflict) ...[
                         const SizedBox(height: 12),
                         _conflictBanner(),
                       ],
+                      if (_draftPending != null && !_conflict) ...[
+                        const SizedBox(height: 12),
+                        DraftPendingStatusCard(
+                          pending: _draftPending!,
+                          online: ref
+                              .read(draftSyncControllerProvider)
+                              .online,
+                          enabled: !_saving,
+                          onRetry: _retryPending,
+                          onMarkWritten: _markWrittenPending,
+                        ),
+                      ],
                       if (_saveError != null) ...[
                         const SizedBox(height: 12),
-                        _saveErrorBanner(_saveError!),
+                        DraftMessageBanner(message: _saveError!),
                       ],
                       const SizedBox(height: 16),
-                      TextField(
-                        controller: _titleController,
+                      DraftEditorFields(
+                        titleController: _titleController,
+                        bodyController: _bodyController,
                         enabled: !_saving && !_reloading,
-                        maxLines: 1,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(120),
-                        ],
-                        decoration: const InputDecoration(hintText: '输入标题'),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _bodyController,
-                        enabled: !_saving && !_reloading,
-                        minLines: 12,
-                        maxLines: null,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        textAlignVertical: TextAlignVertical.top,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(20000),
-                        ],
-                        decoration: const InputDecoration(
-                          hintText: '输入正文',
-                          alignLabelWithHint: true,
-                        ),
                       ),
                     ],
                   ),
@@ -174,8 +185,6 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
                     label: '保存',
                     primary: true,
                     busy: _saving,
-                    retryAfterSeconds: _retryAfterSeconds,
-                    retryAfterGeneration: _retryAfterGeneration,
                     onPressed: _reloading ? null : _save,
                   ),
                 ),
@@ -188,48 +197,6 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   }
 
   String get _pageTitle => widget.entryId == null ? '写日记' : '编辑日记';
-
-  Widget _ownershipCard() {
-    final recordDate = _recordDate;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-      decoration: BoxDecoration(
-        color: LoveDayColors.fieldFill,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: LoveDayColors.outline.withValues(alpha: 0.35),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '归属：个人本 · 仅自己可见',
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                recordDate == null
-                    ? '记录日期'
-                    : '记录日期：${formatChineseDate(recordDate)}',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              TextButton(
-                onPressed: _saving || _reloading ? null : _pickDate,
-                child: const Text('选择日期'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _conflictBanner() {
     return Container(
@@ -254,6 +221,10 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
                 child: const Text('重新加载'),
               ),
               TextButton(
+                onPressed: _reloading ? null : _keepMyChanges,
+                child: const Text('保留我的修改'),
+              ),
+              TextButton(
                 onPressed: () {
                   setState(() {
                     _conflict = false;
@@ -268,25 +239,9 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
     );
   }
 
-  Widget _saveErrorBanner(String message) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: LoveDayColors.error.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Semantics(
-        liveRegion: true,
-        child: Text(
-          message,
-          style: const TextStyle(color: LoveDayColors.error),
-        ),
-      ),
-    );
-  }
-
   Widget _loadErrorScaffold() {
     final notFound = _loadError?.code == ApiErrorCode.notFound;
+    final drafts = ref.watch(draftSyncControllerProvider);
     final message = notFound
         ? '日记不存在'
         : _loadUnavailable
@@ -327,6 +282,10 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
                       retryAfterGeneration: _loadRetryAfterGeneration,
                       onPressed: _load,
                     ),
+                  if (drafts.canOpenDrafts) ...[
+                    const SizedBox(height: 8),
+                    const LocalDraftsButton(),
+                  ],
                 ],
               ),
             ),
@@ -339,6 +298,7 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   Future<void> _load() async {
     final epoch = ref.read(diarySessionEpochProvider);
     final generation = ++_requestGeneration;
+    final store = ref.read(draftSyncControllerProvider).store;
     setState(() {
       _loading = true;
       _loadUnavailable = false;
@@ -346,24 +306,83 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       _loadRetryAfterSeconds = null;
       _saveError = null;
       _conflict = false;
-      _pendingWrite = null;
+      _draftPending = null;
+      _saving = false;
+      _reloading = false;
     });
+    if (store == null) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _loadError = const ApiException(
+          code: ApiErrorCode.invalidResponse,
+          message: '本地草稿不可用',
+        );
+      });
+      return;
+    }
 
     try {
+      Draft? draft;
+      final entryId = widget.entryId;
+      if (entryId != null) {
+        draft = await store.findDraftForEntry(entryId);
+        if (!_isCurrent(epoch, generation, store)) {
+          return;
+        }
+      }
+      if (draft != null) {
+        final loadedDraft = draft;
+        final recordDate = IsoDate.parse(loadedDraft.recordDate);
+        final pending = await store.findLatestPendingItemForDraft(
+          loadedDraft.id,
+        );
+        if (!_isCurrent(epoch, generation, store)) {
+          return;
+        }
+        _setControllerTexts(loadedDraft.title, loadedDraft.body);
+        setState(() {
+          _notebookId = loadedDraft.notebookId;
+          _draftId = loadedDraft.id;
+          _draftPending = pending;
+          _version = loadedDraft.baseVersion;
+          _recordDate = recordDate;
+          _originalRecordDate = recordDate;
+          _originalTitle = loadedDraft.title;
+          _originalBody = loadedDraft.body;
+          _dirty = false;
+          _allowPop = false;
+          _loading = false;
+          _loadError = null;
+          _conflict = pending?.status == DraftSyncStatus.conflict;
+          _saveError = pending?.status == DraftSyncStatus.needsReview
+              ? '保存结果需要人工核对'
+              : null;
+        });
+        return;
+      }
+
       final notebook = await ref
           .read(personalDiaryRepositoryProvider)
           .findActivePersonalNotebook();
-      if (!_isCurrent(epoch, generation)) {
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
+      await ref
+          .read(draftSyncControllerProvider.notifier)
+          .rememberPersonalNotebook(notebook.id);
+      if (!_isCurrent(epoch, generation, store)) {
         return;
       }
 
       Entry? entry;
-      final entryId = widget.entryId;
       if (entryId != null) {
         entry = await ref
             .read(personalDiaryRepositoryProvider)
             .getEntry(entryId);
-        if (!_isCurrent(epoch, generation)) {
+        if (!_isCurrent(epoch, generation, store)) {
           return;
         }
         if (entry.notebookId != notebook.id) {
@@ -382,7 +401,9 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
           entry?.recordDate ?? widget.initialDate ?? todayIsoDate();
       _setControllerTexts(entry?.title ?? '', entry?.body ?? '');
       setState(() {
-        _notebook = notebook;
+        _notebookId = notebook.id;
+        _draftId = null;
+        _draftPending = null;
         _version = entry?.version;
         _recordDate = recordDate;
         _originalRecordDate = recordDate;
@@ -394,7 +415,7 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
         _loadError = null;
       });
     } on PersonalNotebookUnavailable {
-      if (!_isCurrent(epoch, generation)) {
+      if (!_isCurrent(epoch, generation, store)) {
         return;
       }
       setState(() {
@@ -402,7 +423,7 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
         _loadUnavailable = true;
       });
     } on ApiException catch (error) {
-      if (!_isCurrent(epoch, generation)) {
+      if (!_isCurrent(epoch, generation, store)) {
         return;
       }
       setState(() {
@@ -413,13 +434,40 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
           _loadRetryAfterGeneration++;
         }
       });
+    } on DraftStoreException catch (error) {
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _loadError = ApiException(
+          code: ApiErrorCode.invalidResponse,
+          message: draftStoreErrorMessage(error),
+        );
+      });
+    } on FormatException {
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _loadError = const ApiException(
+          code: ApiErrorCode.invalidResponse,
+          message: '草稿数据异常',
+        );
+      });
     }
   }
 
-  bool _isCurrent(int epoch, int generation) {
-    return mounted &&
-        generation == _requestGeneration &&
-        epoch == ref.read(diarySessionEpochProvider);
+  bool _isCurrent(int epoch, int generation, [DraftStore? store]) {
+    return isDraftRequestCurrent(
+      ref,
+      mounted: mounted,
+      generation: generation,
+      expectedGeneration: _requestGeneration,
+      epoch: epoch,
+      store: store,
+    );
   }
 
   void _setControllerTexts(String title, String body) {
@@ -475,12 +523,13 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
     if (_saving || _reloading) {
       return;
     }
-    final notebook = _notebook;
+    final store = ref.read(draftSyncControllerProvider).store;
+    final notebookId = _notebookId;
     final recordDate = _recordDate;
+    final entryId = widget.entryId;
     final body = _bodyController.text;
     final title = _titleController.text;
-    final version = _version;
-    if (notebook == null || recordDate == null) {
+    if (store == null || notebookId == null || recordDate == null) {
       return;
     }
     if (body.trim().isEmpty) {
@@ -489,150 +538,94 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       });
       return;
     }
-    if (widget.entryId != null && version == null) {
-      return;
-    }
-
-    final fingerprint = _fingerprint(
-      title: title,
-      body: body,
-      recordDate: recordDate,
-      version: version,
-    );
-    var pending = _pendingWrite;
-    if (pending != null &&
-        pending.fingerprint != fingerprint &&
-        pending.uncertain) {
-      final proceed = await _confirmUncertainRewrite();
-      if (!mounted || !proceed) {
-        return;
-      }
-      pending = null;
-    }
-    if (pending == null || pending.fingerprint != fingerprint) {
-      pending = _PendingWrite(
-        key: EntryIdempotencyKey.generate(),
-        fingerprint: fingerprint,
-      );
-    }
-    _pendingWrite = pending;
 
     final epoch = ref.read(diarySessionEpochProvider);
+    final generation = _requestGeneration;
     setState(() {
       _saving = true;
       _saveError = null;
       _conflict = false;
-      _retryAfterSeconds = null;
     });
 
-    try {
-      final repository = ref.read(personalDiaryRepositoryProvider);
-      if (widget.entryId == null) {
-        await repository.createEntry(
-          request: EntryCreateRequest(
-            notebookId: notebook.id,
-            recordDate: recordDate,
-            title: title,
-            body: body,
-          ),
-          idempotencyKey: pending.key,
+    final outcome = await ref
+        .read(draftSyncControllerProvider.notifier)
+        .saveEntryViaDraft(
+          draftId: _draftId,
+          notebookId: notebookId,
+          recordDate: recordDate,
+          title: title,
+          body: body,
+          entryId: entryId,
+          version: _version,
+          isCurrent: () => _isCurrent(epoch, generation, store),
+          onSaved: (result) {
+            setState(() {
+              _draftId = result.draft.id;
+              _version = result.draft.baseVersion;
+              _originalRecordDate = recordDate;
+              _originalTitle = title;
+              _originalBody = body;
+              _dirty = false;
+              _allowPop = true;
+              _draftPending = result.pendingItem;
+              _saveError = null;
+            });
+            if (!mounted) {
+              return;
+            }
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('草稿已保存')));
+          },
         );
-      } else {
-        await repository.updateEntry(
-          id: widget.entryId!,
-          request: EntryUpdateRequest(
-            recordDate: recordDate,
-            title: title,
-            body: body,
-            version: version!,
-          ),
-          idempotencyKey: pending.key,
+    if (outcome == null) {
+      return;
+    }
+    switch (outcome) {
+      case DraftSaveSynced():
+        setState(() {
+          _saving = false;
+          _draftPending = null;
+          _allowPop = true;
+        });
+        if (!mounted) {
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(entryId == null ? '日记已保存' : '日记已更新')),
         );
-      }
-      if (!mounted || epoch != ref.read(diarySessionEpochProvider)) {
-        return;
-      }
-      _pendingWrite = null;
-      setState(() {
-        _saving = false;
-        _allowPop = true;
-        _dirty = false;
-      });
-      ref.read(diaryRevisionProvider.notifier).bump();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.entryId == null ? '日记已保存' : '日记已更新')),
-      );
-      _popAfterFrameIfCurrent();
-    } on ApiException catch (error) {
-      if (!mounted || epoch != ref.read(diarySessionEpochProvider)) {
-        return;
-      }
-      _handleSaveError(error, pending);
+        _popAfterFrameIfCurrent();
+      case DraftSaveStillPending(:final draft, :final pending):
+        setState(() {
+          _saving = false;
+          _draftPending = pending;
+          _version = draft.baseVersion;
+          _conflict = pending?.status == DraftSyncStatus.conflict;
+          _saveError = switch (pending?.status) {
+            DraftSyncStatus.needsReview => '保存结果需要人工核对',
+            DraftSyncStatus.uncertain => '保存结果未确认，请核对后重试',
+            DraftSyncStatus.blocked => '无法同步，请核对后重试',
+            _ => null,
+          };
+        });
+      case DraftSaveOffline():
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _saving = false;
+        });
+      case DraftSaveMessage(:final message):
+        _setSaveError(message);
     }
   }
 
-  String _fingerprint({
-    required String title,
-    required String body,
-    required IsoDate recordDate,
-    required int? version,
-  }) {
-    return jsonEncode([
-      widget.entryId ?? 'new',
-      version,
-      recordDate.value,
-      title,
-      body,
-    ]);
-  }
-
-  void _handleSaveError(ApiException error, _PendingWrite pending) {
-    if (error.code == ApiErrorCode.versionConflict) {
-      _pendingWrite = null;
-      setState(() {
-        _saving = false;
-        _conflict = true;
-        _saveError = null;
-        _retryAfterSeconds = null;
-      });
+  void _setSaveError(String message) {
+    if (!mounted) {
       return;
-    }
-    if (error.code == ApiErrorCode.idempotencyConflict) {
-      _pendingWrite = null;
-      setState(() {
-        _saving = false;
-        _saveError = '请求状态已变化，请重试保存';
-        _retryAfterSeconds = null;
-      });
-      return;
-    }
-    if (error.code == ApiErrorCode.notFound) {
-      _pendingWrite = null;
-      setState(() {
-        _saving = false;
-        _saveError = '日记不存在或已删除';
-        _retryAfterSeconds = null;
-      });
-      return;
-    }
-    if (error.isNetwork || error.statusCode == 500) {
-      _pendingWrite = _PendingWrite(
-        key: pending.key,
-        fingerprint: pending.fingerprint,
-        uncertain: true,
-      );
     }
     setState(() {
       _saving = false;
-      _saveError = error.isNetwork
-          ? '网络不可用，保存结果未确认，请重试'
-          : error.code == ApiErrorCode.internalError
-          ? '服务出现异常，保存结果未确认，请重试'
-          : error.message;
-      _retryAfterSeconds = error.retryAfterSeconds;
-      if (error.retryAfterSeconds != null) {
-        _retryAfterGeneration++;
-      }
+      _saveError = message;
     });
   }
 
@@ -642,26 +635,40 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       return;
     }
     if (_dirty) {
-      final confirmed = await _confirmReload();
-      if (!mounted || !confirmed) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: reloadLatestConfirmation,
+      );
+      if (!mounted || confirmed != true) {
         return;
       }
     }
     final epoch = ref.read(diarySessionEpochProvider);
+    final generation = _requestGeneration;
+    final store = ref.read(draftSyncControllerProvider).store;
     setState(() {
       _reloading = true;
       _saveError = null;
-      _retryAfterSeconds = null;
     });
     try {
       final entry = await ref
           .read(personalDiaryRepositoryProvider)
           .getEntry(entryId);
-      if (!mounted || epoch != ref.read(diarySessionEpochProvider)) {
+      if (!_isCurrent(epoch, generation, store)) {
         return;
+      }
+      final draftId = _draftId;
+      if (store != null && draftId != null) {
+        try {
+          await store.deleteDraft(draftId);
+        } on DraftNotFoundException {
+          // The draft is already gone.
+        }
       }
       _setControllerTexts(entry.title, entry.body);
       setState(() {
+        _draftId = null;
+        _draftPending = null;
         _recordDate = entry.recordDate;
         _originalRecordDate = entry.recordDate;
         _originalTitle = entry.title;
@@ -671,63 +678,282 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
         _conflict = false;
         _reloading = false;
         _saveError = null;
-        _pendingWrite = null;
       });
     } on ApiException catch (error) {
-      if (!mounted || epoch != ref.read(diarySessionEpochProvider)) {
+      if (!_isCurrent(epoch, generation, store)) {
         return;
       }
       setState(() {
         _reloading = false;
         _saveError = error.message;
-        _retryAfterSeconds = error.retryAfterSeconds;
-        if (error.retryAfterSeconds != null) {
-          _retryAfterGeneration++;
-        }
+      });
+    } on DraftStoreException catch (error) {
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
+      setState(() {
+        _reloading = false;
+        _saveError = draftStoreErrorMessage(error);
       });
     }
   }
 
-  Future<bool> _confirmReload() async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('重新加载最新内容？'),
-        content: const Text('当前输入将被替换。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('重新加载'),
-          ),
-        ],
-      ),
-    );
-    return result ?? false;
+  Future<void> _keepMyChanges() async {
+    final entryId = widget.entryId;
+    final store = ref.read(draftSyncControllerProvider).store;
+    final draftId = _draftId;
+    final notebookId = _notebookId;
+    final recordDate = _recordDate;
+    if (entryId == null ||
+        store == null ||
+        draftId == null ||
+        notebookId == null ||
+        recordDate == null) {
+      return;
+    }
+    final session = ref.read(draftSyncControllerProvider);
+    if (!session.online) {
+      _setSaveError('联网并登录后可核对');
+      return;
+    }
+    final epoch = ref.read(diarySessionEpochProvider);
+    final generation = _requestGeneration;
+    setState(() {
+      _reloading = true;
+      _saveError = null;
+    });
+    try {
+      final latest = await ref
+          .read(personalDiaryRepositoryProvider)
+          .getEntry(entryId);
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
+      if (latest.notebookId != notebookId) {
+        setState(() {
+          _reloading = false;
+          _saveError = '日记已不可访问';
+        });
+        return;
+      }
+      final result = await store.saveDraft(
+        draftId: draftId,
+        notebookId: notebookId,
+        recordDate: recordDate,
+        title: _titleController.text,
+        body: _bodyController.text,
+        entryId: entryId,
+        baseVersion: latest.version,
+      );
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
+      setState(() {
+        _draftId = result.draft.id;
+        _version = latest.version;
+        _draftPending = result.pendingItem;
+        _conflict = false;
+        _reloading = false;
+        _saveError = null;
+        _originalRecordDate = recordDate;
+        _originalTitle = _titleController.text;
+        _originalBody = _bodyController.text;
+        _dirty = false;
+        _allowPop = true;
+      });
+      await ref
+          .read(draftSyncControllerProvider.notifier)
+          .syncNow(manual: true);
+      if (!mounted) {
+        return;
+      }
+      final (remaining, pending) = await store.readDraftWithLatestPending(
+        result.draft.id,
+      );
+      if (!mounted) {
+        return;
+      }
+      if (remaining == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('日记已更新')));
+        _popAfterFrameIfCurrent();
+        return;
+      }
+      setState(() {
+        _draftPending = pending;
+        _version = remaining.baseVersion;
+        _conflict = pending?.status == DraftSyncStatus.conflict;
+      });
+    } on DraftStoreException catch (error) {
+      _setSaveError(draftStoreErrorMessage(error));
+    } on ApiException catch (error) {
+      _setSaveError(error.message);
+    }
   }
 
-  Future<bool> _confirmUncertainRewrite() async {
-    final result = await showDialog<bool>(
+  Future<void> _handleSyncFinished() async {
+    final store = ref.read(draftSyncControllerProvider).store;
+    final draftId = _draftId;
+    if (store == null || draftId == null) {
+      return;
+    }
+    Draft? draft;
+    PendingSyncItem? pending;
+    try {
+      (draft, pending) = await store.readDraftWithLatestPending(draftId);
+    } on DraftStoreException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _saveError = draftStoreErrorMessage(error);
+      });
+      return;
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _saveError = '草稿状态刷新失败，请稍后重试';
+      });
+      return;
+    }
+    if (!mounted ||
+        !identical(ref.read(draftSyncControllerProvider).store, store)) {
+      return;
+    }
+    if (draft == null) {
+      if (_dirty) {
+        setState(() {
+          _draftPending = null;
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('草稿已同步，当前修改未保存')));
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.entryId == null ? '日记已保存' : '日记已更新')),
+      );
+      setState(() {
+        _draftPending = null;
+        _allowPop = true;
+      });
+      _popAfterFrameIfCurrent();
+      return;
+    }
+    setState(() {
+      _draftPending = pending;
+      _version = draft!.baseVersion;
+      _conflict = pending?.status == DraftSyncStatus.conflict;
+    });
+  }
+
+  Future<void> _retryPending(PendingSyncItem pending) async {
+    if (_saving) {
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      await ref
+          .read(draftSyncControllerProvider.notifier)
+          .retryPendingItem(pending.id);
+      final store = ref.read(draftSyncControllerProvider).store;
+      final draftId = _draftId;
+      if (store == null || draftId == null) {
+        return;
+      }
+      final (draft, latestPending) = await store.readDraftWithLatestPending(
+        draftId,
+      );
+      if (!mounted ||
+          !identical(ref.read(draftSyncControllerProvider).store, store)) {
+        return;
+      }
+      if (draft == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('日记已保存')));
+        _popAfterFrameIfCurrent();
+        return;
+      }
+      setState(() {
+        _draftPending = latestPending;
+        _version = draft.baseVersion;
+        _conflict = latestPending?.status == DraftSyncStatus.conflict;
+      });
+    } on Object {
+      _setSaveError('无法重试，请稍后');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _markWrittenPending(PendingSyncItem pending) async {
+    final draftId = _draftId;
+    if (draftId == null || _saving) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('上次保存结果未确认'),
-        content: const Text('修改内容后重新保存可能产生重复日记。可返回列表确认，或继续保存当前修改。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('继续编辑'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('继续保存'),
-          ),
-        ],
-      ),
+      builder: markWrittenConfirmation,
     );
-    return result ?? false;
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      await ref
+          .read(draftSyncControllerProvider.notifier)
+          .markWritten(
+            draftId: draftId,
+            pendingItemId: pending.id,
+            draftRevision: pending.draftRevision,
+          );
+      final store = ref.read(draftSyncControllerProvider).store;
+      Draft? draft;
+      PendingSyncItem? latestPending;
+      if (store != null) {
+        (draft, latestPending) = await store.readDraftWithLatestPending(
+          draftId,
+        );
+        if (!mounted ||
+            !identical(ref.read(draftSyncControllerProvider).store, store)) {
+          return;
+        }
+      }
+      if (!mounted) {
+        return;
+      }
+      if (draft == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已标记')));
+        _popAfterFrameIfCurrent();
+      } else {
+        final version = draft.baseVersion;
+        setState(() {
+          _draftPending = latestPending;
+          _version = version;
+          _conflict = latestPending?.status == DraftSyncStatus.conflict;
+        });
+      }
+    } on Object {
+      _setSaveError('无法标记，请稍后');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
   }
 
   void _handlePopInvoked(bool didPop, Object? result) {
@@ -748,12 +974,12 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   }
 
   Future<void> _confirmDiscardAndPop() async {
-    final discard = await _confirmDiscard();
-    if (!mounted || !discard) {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: discardChangesConfirmation,
+    );
+    if (!mounted || discard != true) {
       return;
-    }
-    if (_pendingWrite?.uncertain == true) {
-      ref.read(diaryRevisionProvider.notifier).bump();
     }
     setState(() {
       _allowPop = true;
@@ -763,37 +989,7 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
   }
 
   void _popAfterFrameIfCurrent() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      final route = ModalRoute.of(context);
-      if (route != null && route.isCurrent) {
-        context.pop();
-      }
-    });
-  }
-
-  Future<bool> _confirmDiscard() async {
-    final uncertain = _pendingWrite?.uncertain == true;
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('放弃未保存的修改？'),
-        content: uncertain ? const Text('上次保存结果未确认，放弃后请先在列表确认。') : null,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('继续编辑'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('放弃'),
-          ),
-        ],
-      ),
-    );
-    return result ?? false;
+    popAfterFrameIfCurrent(context, () => mounted);
   }
 
   void _clearForSessionChange() {
@@ -803,7 +999,9 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
     _bodyController.clear();
     _suppressTextChanges = false;
     setState(() {
-      _notebook = null;
+      _notebookId = null;
+      _draftId = null;
+      _draftPending = null;
       _loading = true;
       _loadUnavailable = false;
       _loadError = null;
@@ -819,20 +1017,6 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       _conflict = false;
       _allowPop = false;
       _saveError = null;
-      _retryAfterSeconds = null;
-      _pendingWrite = null;
     });
   }
-}
-
-class _PendingWrite {
-  const _PendingWrite({
-    required this.key,
-    required this.fingerprint,
-    this.uncertain = false,
-  });
-
-  final EntryIdempotencyKey key;
-  final String fingerprint;
-  final bool uncertain;
 }

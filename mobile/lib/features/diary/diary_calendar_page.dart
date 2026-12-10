@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'diary_entry_list.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
@@ -363,6 +364,9 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
         _notebook = notebook;
         _loading = false;
       });
+      await ref
+          .read(draftSyncControllerProvider.notifier)
+          .rememberPersonalNotebook(notebook.id);
       _loadCalendar();
     } on PersonalNotebookUnavailable {
       if (!_isNotebookCurrent(epoch, generation)) {

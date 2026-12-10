@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +6,7 @@ import '../../app/app_providers.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
+import '../diary/diary_requests.dart';
 import 'auth_api.dart';
 import 'auth_models.dart';
 import 'session_store.dart';
@@ -29,12 +28,17 @@ class AuthState {
     this.restoreError,
     this.restoreRetryAfterSeconds,
     this.restoreRetryAfterGeneration,
+    this.preserveLocalDrafts,
   });
 
   const AuthState.restoring() : this(status: AuthStatus.restoring);
 
-  const AuthState.unauthenticated({String? notice})
-    : this(status: AuthStatus.unauthenticated, notice: notice);
+  const AuthState.unauthenticated({String? notice, bool? preserveLocalDrafts})
+    : this(
+        status: AuthStatus.unauthenticated,
+        notice: notice,
+        preserveLocalDrafts: preserveLocalDrafts,
+      );
 
   const AuthState.authenticated({
     User? user,
@@ -81,6 +85,7 @@ class AuthState {
   final String? restoreError;
   final int? restoreRetryAfterSeconds;
   final int? restoreRetryAfterGeneration;
+  final bool? preserveLocalDrafts;
 
   bool get isAuthenticated => status == AuthStatus.authenticated;
 }
@@ -220,7 +225,11 @@ class AuthController extends Notifier<AuthState> {
             : error.isNetwork
             ? '网络异常，请重新登录'
             : '登录状态无法确认，请重新登录';
-        await _endSession(notice: notice, epoch: epoch);
+        await _endSession(
+          notice: notice,
+          epoch: epoch,
+          preserveLocalDrafts: error.isNetwork,
+        );
         return;
       } on _StaleSession {
         return;
@@ -251,7 +260,7 @@ class AuthController extends Notifier<AuthState> {
       final sent = await _authApi.requestCode(email: email, purpose: purpose);
       if (purpose == CodePurpose.register) {
         final pending = PendingRegistration(
-          key: _newIdempotencyKey(),
+          key: newOpaqueToken(24),
           challengeId: sent.challengeId,
           savedAt: DateTime.now().toUtc(),
         );
@@ -623,7 +632,11 @@ class AuthController extends Notifier<AuthState> {
           : error.isNetwork
           ? '网络异常，请重新登录'
           : '登录状态无法确认，请重新登录';
-      await _endSession(notice: notice, epoch: epoch);
+      await _endSession(
+        notice: notice,
+        epoch: epoch,
+        preserveLocalDrafts: error.isNetwork,
+      );
       throw const ApiException.unauthenticated();
     } on _StaleSession {
       final current = _accessToken;
@@ -667,21 +680,28 @@ class AuthController extends Notifier<AuthState> {
     unawaited(_clearStorageBestEffort());
   }
 
-  void _discardSession({String? notice}) {
+  void _discardSession({String? notice, bool preserveLocalDrafts = false}) {
     _epoch++;
     _registrationEpoch++;
     _accessToken = null;
     _refreshFuture = null;
     _meFuture = null;
     _pendingRegistration = null;
-    state = AuthState.unauthenticated(notice: notice);
+    state = AuthState.unauthenticated(
+      notice: notice,
+      preserveLocalDrafts: preserveLocalDrafts,
+    );
   }
 
-  Future<void> _endSession({String? notice, int? epoch}) async {
+  Future<void> _endSession({
+    String? notice,
+    int? epoch,
+    bool preserveLocalDrafts = false,
+  }) async {
     if (epoch != null && epoch != _epoch) {
       return;
     }
-    _discardSession(notice: notice);
+    _discardSession(notice: notice, preserveLocalDrafts: preserveLocalDrafts);
     await _clearStorageBestEffort();
   }
 
@@ -751,12 +771,6 @@ class AuthController extends Notifier<AuthState> {
     } on SessionStorageException {
       // The next automatic refresh still sees the rotation marker.
     }
-  }
-
-  String _newIdempotencyKey() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(24, (_) => random.nextInt(256));
-    return base64Url.encode(bytes).replaceAll('=', '');
   }
 
   int? _nextRetryAfterGeneration(int? retryAfterSeconds) {

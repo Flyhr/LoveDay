@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../drafts/draft_presentation.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'diary_entry_list.dart';
 import 'diary_models.dart';
 import 'diary_repository.dart';
 import 'diary_signals.dart';
 
-enum _DiaryMenuAction { calendar, deleted }
+enum _DiaryMenuAction { drafts, calendar, deleted }
 
 class DiaryPage extends ConsumerStatefulWidget {
   const DiaryPage({super.key});
@@ -68,6 +70,10 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
             tooltip: '更多',
             onSelected: _handleMenu,
             itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: _DiaryMenuAction.drafts,
+                child: LocalDraftsButton(label: '本地草稿'),
+              ),
               PopupMenuItem(
                 value: _DiaryMenuAction.calendar,
                 child: Text('月历'),
@@ -139,6 +145,8 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
     final message = _unavailable
         ? '没有可写的个人日记本'
         : _error?.message ?? '无法加载个人日记本';
+    final session = ref.watch(draftSyncControllerProvider);
+    final showDrafts = (_error?.isNetwork ?? false) && session.canOpenDrafts;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -164,6 +172,10 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
                 retryAfterGeneration: _retryAfterGeneration,
                 onPressed: _loadNotebook,
               ),
+              if (showDrafts) ...[
+                const SizedBox(height: 8),
+                LocalDraftsButton(label: '查看本地草稿'),
+              ],
             ],
           ),
         ),
@@ -192,6 +204,9 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
         _notebook = notebook;
         _loading = false;
       });
+      await ref
+          .read(draftSyncControllerProvider.notifier)
+          .rememberPersonalNotebook(notebook.id);
     } on PersonalNotebookUnavailable {
       if (!_isCurrent(epoch, generation)) {
         return;
@@ -225,6 +240,8 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
 
   void _handleMenu(_DiaryMenuAction action) {
     switch (action) {
+      case _DiaryMenuAction.drafts:
+        context.push('/drafts');
       case _DiaryMenuAction.calendar:
         context.push('/diary/calendar');
       case _DiaryMenuAction.deleted:

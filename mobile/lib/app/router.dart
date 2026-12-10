@@ -11,11 +11,20 @@ import '../features/diary/diary_editor_page.dart';
 import '../features/diary/diary_format.dart';
 import '../features/diary/diary_page.dart';
 import '../features/diary/deleted_entries_page.dart';
+import '../features/drafts/draft_editor_page.dart';
+import '../features/drafts/draft_list_page.dart';
+import '../features/drafts/draft_sync_controller.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<int>(0);
   ref.listen(authControllerProvider, (previous, next) {
     refresh.value++;
+  });
+  ref.listen(draftSyncControllerProvider, (previous, next) {
+    if (previous?.canOpenDrafts != next.canOpenDrafts ||
+        previous?.status != next.status) {
+      refresh.value++;
+    }
   });
   ref.onDispose(refresh.dispose);
 
@@ -24,17 +33,23 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
+      final drafts = ref.read(draftSyncControllerProvider);
       final location = state.matchedLocation;
+      final isDraftsRoute =
+          location == '/drafts' || location.startsWith('/drafts/');
       if (location == '/') {
         return auth.isAuthenticated ? '/diary' : '/auth';
       }
       if (auth.isAuthenticated) {
         final isDiaryRoute =
             location == '/diary' || location.startsWith('/diary/');
-        if (location == '/account' || isDiaryRoute) {
+        if (location == '/account' || isDiaryRoute || isDraftsRoute) {
           return null;
         }
         return '/diary';
+      }
+      if (isDraftsRoute && drafts.canOpenDrafts) {
+        return null;
       }
       return location == '/auth' ? null : '/auth';
     },
@@ -64,6 +79,21 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/diary/:id',
         builder: (context, state) =>
             DiaryDetailPage(entryId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/drafts',
+        builder: (context, state) => const DraftListPage(),
+      ),
+      GoRoute(
+        path: '/drafts/new',
+        builder: (context, state) => DraftEditorPage(
+          initialDate: tryParseIsoDate(state.uri.queryParameters['date']),
+        ),
+      ),
+      GoRoute(
+        path: '/drafts/:id',
+        builder: (context, state) =>
+            DraftEditorPage(draftId: state.pathParameters['id']),
       ),
       GoRoute(
         path: '/account',
