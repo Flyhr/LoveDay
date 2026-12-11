@@ -19,6 +19,8 @@ import {
   EntryVersionQueryDto,
   ListDeletedEntriesQueryDto,
   ListEntriesQueryDto,
+  ListOfflineEntriesQueryDto,
+  OfflineEntryPage,
   parseEntryIdempotencyKey,
   UpdateEntryDto,
 } from './entries.dto';
@@ -42,6 +44,14 @@ export class EntriesController {
     @Query() query: ListDeletedEntriesQueryDto,
   ): Promise<DeletedEntryPage> {
     return this.entries.listDeleted(authorization, query);
+  }
+
+  @Get('offline')
+  listOffline(
+    @Headers('authorization') authorization: string | undefined,
+    @Query() query: ListOfflineEntriesQueryDto,
+  ): Promise<OfflineEntryPage> {
+    return this.entries.listOffline(authorization, query);
   }
 
   @Get(':id')

@@ -17,7 +17,7 @@ export interface CreatedSession {
 export class SessionService {
   constructor(private readonly database: DatabaseService) {}
 
-  private newAbsoluteExpiry(now: Date): Date {
+  private newExpiry(now: Date): Date {
     return new Date(now.getTime() + REFRESH_TOKEN_TTL_MS);
   }
 
@@ -37,7 +37,9 @@ export class SessionService {
     const id = randomUUID();
     const familyId = randomUUID();
     const refreshToken = this.generateRefreshToken();
-    const absoluteExpiresAt = this.newAbsoluteExpiry(now);
+    // expires_at is authoritative. absolute_expires_at is kept in sync so an
+    // older server version can still read the row after a rollback.
+    const expiresAt = this.newExpiry(now);
 
     await transaction
       .insertInto('sessions')
@@ -46,8 +48,8 @@ export class SessionService {
         user_id: userId,
         family_id: familyId,
         refresh_hash: this.hashRefreshToken(refreshToken),
-        expires_at: absoluteExpiresAt,
-        absolute_expires_at: absoluteExpiresAt,
+        expires_at: expiresAt,
+        absolute_expires_at: expiresAt,
         revoked_at: null,
         rotated_at: null,
         created_at: now,
@@ -68,7 +70,7 @@ export class SessionService {
   ): Promise<CreatedSession> {
     const id = randomUUID();
     const refreshToken = this.generateRefreshToken();
-    const expiresAt = session.absolute_expires_at;
+    const expiresAt = this.newExpiry(now);
 
     const updated = await transaction
       .updateTable('sessions')
@@ -89,7 +91,7 @@ export class SessionService {
         family_id: session.family_id,
         refresh_hash: this.hashRefreshToken(refreshToken),
         expires_at: expiresAt,
-        absolute_expires_at: session.absolute_expires_at,
+        absolute_expires_at: expiresAt,
         revoked_at: null,
         rotated_at: null,
         created_at: now,
@@ -117,7 +119,6 @@ export class SessionService {
       .where('sessions.revoked_at', 'is', null)
       .where('sessions.rotated_at', 'is', null)
       .where('sessions.expires_at', '>', now)
-      .where('sessions.absolute_expires_at', '>', now)
       .where('users.deletion_requested_at', 'is', null)
       .executeTakeFirst();
 
@@ -159,7 +160,6 @@ export class SessionService {
       .where('revoked_at', 'is', null)
       .where('rotated_at', 'is', null)
       .where('expires_at', '>', now)
-      .where('absolute_expires_at', '>', now)
       .executeTakeFirst();
 
     return Number(result.numUpdatedRows) === 1;

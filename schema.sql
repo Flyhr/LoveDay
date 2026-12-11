@@ -148,6 +148,9 @@ CREATE UNIQUE INDEX jobs_media_active_unique ON jobs(media_id,kind) WHERE media_
 -- Tombstone: DELETE /entries sets deleted_at=now(), purge_after=now()+30d; entry_media and
 -- media rows are kept during the window (quota is NOT released). A purge task removes
 -- entry_media, then deletes unreferenced media and releases quota after purge_after.
--- Refresh absolute expiry: set sessions.absolute_expires_at=now()+30d at login; on rotation
--- copy the existing value, never extend it; reject and revoke the family when it is past.
+-- Refresh expiry (2026-12-11): sessions.expires_at is authoritative and rolls to now()+30d
+-- at registration/login and on every successful rotation. absolute_expires_at is written
+-- with the same value only for older rows, older service versions and rollback compatibility.
+-- Reject sessions with expires_at<=now before rotation; replay of revoked/rotated tokens
+-- revokes the family. No structural migration is required.
 COMMIT;

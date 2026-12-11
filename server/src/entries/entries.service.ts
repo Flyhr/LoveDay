@@ -29,12 +29,16 @@ import {
   EntrySummary,
   ListDeletedEntriesQueryDto,
   ListEntriesQueryDto,
+  ListOfflineEntriesQueryDto,
+  OfflineEntry,
+  OfflineEntryPage,
   UpdateEntryDto,
 } from './entries.dto';
 import {
   EntriesCursorCodec,
   EntriesCursorFilters,
   EntryCursorPosition,
+  OfflineEntryCursorPosition,
 } from './entries.cursor';
 
 interface EntryRowBase {
@@ -61,6 +65,18 @@ interface DeletedEntryRow extends EntryRowBase {
   body_preview: string;
   deleted_at_text: string;
   purge_after_text: string;
+}
+
+interface OfflineEntryRow {
+  id: string;
+  notebook_id: string;
+  author_user_id: string | null;
+  record_date: string;
+  title: string;
+  body: string;
+  version: number;
+  created_at: Date;
+  updated_at: Date;
 }
 
 interface CalendarRow {
@@ -159,6 +175,44 @@ export class EntriesService {
           hasMore && last !== undefined
             ? this.cursors.encodeDeleted(identity.userId, query.notebookId, {
                 deletedAt: last.deleted_at_text,
+                id: last.id,
+              })
+            : null,
+      };
+    });
+  }
+
+  async listOffline(
+    authorization: string | undefined,
+    query: ListOfflineEntriesQueryDto,
+  ): Promise<OfflineEntryPage> {
+    return this.run(async () => {
+      const identity = await this.authenticateAndLimit(authorization);
+      const cursor: OfflineEntryCursorPosition | null =
+        query.cursor === undefined
+          ? null
+          : this.cursors.decodeOffline(
+              query.cursor,
+              identity.userId,
+              query.notebookId,
+            );
+
+      await this.requirePersonalNotebook(identity.userId, query.notebookId);
+      const rows = await this.queryOfflineEntries(
+        identity.userId,
+        query.notebookId,
+        query.limit,
+        cursor,
+      );
+      const hasMore = rows.length > query.limit;
+      const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
+      const last = pageRows[pageRows.length - 1];
+
+      return {
+        items: pageRows.map((row) => toOfflineEntry(row, identity.userId)),
+        nextCursor:
+          hasMore && last !== undefined
+            ? this.cursors.encodeOffline(identity.userId, query.notebookId, {
                 id: last.id,
               })
             : null,
@@ -814,6 +868,47 @@ export class EntriesService {
       .execute();
   }
 
+  private async queryOfflineEntries(
+    userId: string,
+    notebookId: string,
+    limit: number,
+    cursor: OfflineEntryCursorPosition | null,
+  ): Promise<OfflineEntryRow[]> {
+    let builder = this.database.db
+      .selectFrom('entries')
+      .innerJoin('notebooks', 'notebooks.id', 'entries.notebook_id')
+      .select([
+        'entries.id',
+        'entries.notebook_id',
+        'entries.author_user_id',
+        'entries.title',
+        'entries.body',
+        'entries.version',
+        'entries.created_at',
+        'entries.updated_at',
+        sql<string>`to_char("entries"."record_date", 'YYYY-MM-DD')`.as(
+          'record_date',
+        ),
+      ])
+      .where('entries.notebook_id', '=', notebookId)
+      .where('entries.author_user_id', '=', userId)
+      .where('entries.deleted_at', 'is', null)
+      .where('notebooks.kind', '=', 'PERSONAL')
+      .where('notebooks.owner_user_id', '=', userId)
+      .where('notebooks.archived_at', 'is', null);
+
+    if (cursor !== null) {
+      builder = builder.where(
+        sql<boolean>`"entries"."id" > ${cursor.id}::uuid`,
+      );
+    }
+
+    return builder
+      .orderBy('entries.id', 'asc')
+      .limit(limit + 1)
+      .execute();
+  }
+
   private async queryDeletedEntries(
     userId: string,
     notebookId: string,
@@ -898,6 +993,20 @@ function toDeletedEntrySummary(
     ...toEntrySummary(row, userId),
     deletedAt: row.deleted_at_text,
     purgeAfter: row.purge_after_text,
+  };
+}
+
+function toOfflineEntry(row: OfflineEntryRow, userId: string): OfflineEntry {
+  return {
+    id: row.id,
+    notebookId: row.notebook_id,
+    recordDate: row.record_date,
+    title: row.title,
+    body: row.body,
+    version: row.version,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+    isAuthor: row.author_user_id === userId,
   };
 }
 

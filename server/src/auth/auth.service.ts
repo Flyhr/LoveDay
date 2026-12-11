@@ -411,10 +411,7 @@ export class AuthService {
           );
           return { kind: 'REPLAY' as const, familyId: session.family_id };
         }
-        if (
-          session.expires_at.getTime() <= now.getTime() ||
-          session.absolute_expires_at.getTime() <= now.getTime()
-        ) {
+        if (session.expires_at.getTime() <= now.getTime()) {
           return { kind: 'INVALID' as const };
         }
 

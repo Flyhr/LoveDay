@@ -36,14 +36,29 @@ const deletedCursorSchema = z
   })
   .strict();
 
+const offlineCursorSchema = z
+  .object({
+    v: z.literal(CURSOR_VERSION),
+    s: z.literal('offline'),
+    u: z.uuid(),
+    n: z.uuid(),
+    i: z.uuid(),
+  })
+  .strict();
+
 const cursorSchema = z.discriminatedUnion('s', [
   entriesCursorSchema,
   deletedCursorSchema,
+  offlineCursorSchema,
 ]);
 
 type EntriesCursorPayload = z.infer<typeof entriesCursorSchema>;
 type DeletedCursorPayload = z.infer<typeof deletedCursorSchema>;
-type CursorPayload = EntriesCursorPayload | DeletedCursorPayload;
+type OfflineCursorPayload = z.infer<typeof offlineCursorSchema>;
+type CursorPayload =
+  | EntriesCursorPayload
+  | DeletedCursorPayload
+  | OfflineCursorPayload;
 
 export interface EntriesCursorFilters {
   userId: string;
@@ -60,6 +75,10 @@ export interface EntryCursorPosition {
 
 export interface DeletedEntryCursorPosition {
   deletedAt: string;
+  id: string;
+}
+
+export interface OfflineEntryCursorPosition {
   id: string;
 }
 
@@ -131,6 +150,36 @@ export class EntriesCursorCodec {
     }
 
     return { deletedAt: payload.a, id: payload.i };
+  }
+
+  encodeOffline(
+    userId: string,
+    notebookId: string,
+    position: OfflineEntryCursorPosition,
+  ): string {
+    return this.encode({
+      v: CURSOR_VERSION,
+      s: 'offline',
+      u: userId,
+      n: notebookId,
+      i: position.id,
+    });
+  }
+
+  decodeOffline(
+    cursor: string,
+    userId: string,
+    notebookId: string,
+  ): OfflineEntryCursorPosition {
+    const payload = this.decode(cursor);
+    if (payload.s !== 'offline') {
+      throw invalidCursor();
+    }
+    if (payload.u !== userId || payload.n !== notebookId) {
+      throw invalidCursor();
+    }
+
+    return { id: payload.i };
   }
 
   private encode(payload: CursorPayload): string {

@@ -159,7 +159,6 @@ export class RegistrationReplayService {
         'sessions.revoked_at',
         'sessions.rotated_at',
         'sessions.expires_at',
-        'sessions.absolute_expires_at',
       ])
       .where('sessions.id', '=', record.session_id)
       .where('users.deletion_requested_at', 'is', null)
@@ -168,8 +167,7 @@ export class RegistrationReplayService {
       !session ||
       session.revoked_at !== null ||
       session.rotated_at !== null ||
-      session.expires_at.getTime() <= now.getTime() ||
-      session.absolute_expires_at.getTime() <= now.getTime()
+      session.expires_at.getTime() <= now.getTime()
     ) {
       return { kind: 'EMAIL_TAKEN' };
     }

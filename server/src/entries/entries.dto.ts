@@ -53,6 +53,16 @@ export class ListDeletedEntriesQueryDto extends createZodDto(
   listDeletedEntriesQuerySchema,
 ) {}
 
+export const listOfflineEntriesQuerySchema = z.object({
+  notebookId: notebookIdSchema,
+  cursor: cursorSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+export class ListOfflineEntriesQueryDto extends createZodDto(
+  listOfflineEntriesQuerySchema,
+) {}
+
 export const entryIdParamSchema = z.object({
   id: z.uuid(),
 });
@@ -184,6 +194,23 @@ export interface DeletedEntrySummary extends EntrySummary {
 
 export interface DeletedEntryPage {
   items: DeletedEntrySummary[];
+  nextCursor: string | null;
+}
+
+export interface OfflineEntry {
+  id: string;
+  notebookId: string;
+  recordDate: string;
+  title: string;
+  body: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  isAuthor: boolean;
+}
+
+export interface OfflineEntryPage {
+  items: OfflineEntry[];
   nextCursor: string | null;
 }
 
