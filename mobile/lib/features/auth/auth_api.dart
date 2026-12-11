@@ -97,8 +97,14 @@ class AuthApi {
     );
   }
 
-  Future<User> me() async {
-    final json = await _client.getJson('me');
+  Future<User> me({String? verificationToken}) async {
+    final json = await _client.getJson(
+      'me',
+      authenticated: verificationToken == null,
+      headers: verificationToken == null
+          ? null
+          : {'Authorization': 'Bearer $verificationToken'},
+    );
     return _parse(User.fromJson, json);
   }
 

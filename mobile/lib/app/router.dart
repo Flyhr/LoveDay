@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart'
+    show Center, CircularProgressIndicator, Scaffold, Semantics;
 
 import '../features/account/account_page.dart';
 import '../features/auth/auth_controller.dart';
@@ -14,6 +16,7 @@ import '../features/diary/deleted_entries_page.dart';
 import '../features/drafts/draft_editor_page.dart';
 import '../features/drafts/draft_list_page.dart';
 import '../features/drafts/draft_sync_controller.dart';
+import 'home_page.dart';
 
 /// 纯路由决策，便于覆盖冷启动、401 重登与本地模式的状态序列。
 String? resolveRouteRedirect({
@@ -21,38 +24,25 @@ String? resolveRouteRedirect({
   required bool localOnly,
   required bool canOpenDrafts,
   required String location,
+  bool restoring = false,
 }) {
+  if (restoring) {
+    return location == '/startup' ? null : '/startup';
+  }
   final isDraftsRoute =
       location == '/drafts' || location.startsWith('/drafts/');
-  final isDiaryRoute = location == '/diary' || location.startsWith('/diary/');
-  if (location == '/') {
-    if (authenticated) {
-      return '/diary';
+  if (authenticated || localOnly) {
+    if (location == '/account') {
+      return '/settings';
     }
-    return localOnly && canOpenDrafts ? '/diary' : '/auth';
-  }
-  if (authenticated) {
-    if (location == '/account' || isDiaryRoute || isDraftsRoute) {
+    if (location == '/home' ||
+        location == '/settings' ||
+        location == '/diary' ||
+        location.startsWith('/diary/') ||
+        isDraftsRoute) {
       return null;
     }
-    return '/diary';
-  }
-  if (localOnly) {
-    if (!canOpenDrafts) {
-      return '/auth';
-    }
-    if (isDraftsRoute) {
-      return null;
-    }
-    // 最近删除只有服务端数据与恢复动作，本地模式不开放入口。
-    if (location == '/diary/deleted') {
-      return '/diary';
-    }
-    if (isDiaryRoute) {
-      return null;
-    }
-    // 草稿库异步就绪后，初始 /auth 与账号入口回到本地时间线。
-    return '/diary';
+    return '/home';
   }
   if (isDraftsRoute && canOpenDrafts) {
     return null;
@@ -74,7 +64,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.onDispose(refresh.dispose);
 
   return GoRouter(
-    initialLocation: '/auth',
+    initialLocation: '/startup',
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
@@ -82,12 +72,37 @@ final routerProvider = Provider<GoRouter>((ref) {
       return resolveRouteRedirect(
         authenticated: auth.isAuthenticated,
         localOnly: auth.status == AuthStatus.localOnly,
-        canOpenDrafts: drafts.canOpenDrafts,
+        canOpenDrafts:
+            drafts.canOpenDrafts &&
+            (auth.status != AuthStatus.unauthenticated ||
+                auth.preserveLocalDrafts == true),
         location: state.matchedLocation,
+        restoring: auth.status == AuthStatus.restoring,
       );
     },
     routes: [
+      GoRoute(
+        path: '/startup',
+        builder: (context, state) => Scaffold(
+          body: Center(
+            child: Semantics(
+              label: '正在恢复登录状态',
+              child: const CircularProgressIndicator(),
+            ),
+          ),
+        ),
+      ),
       GoRoute(path: '/auth', builder: (context, state) => const AuthPage()),
+      GoRoute(
+        path: '/home',
+        builder: (context, state) =>
+            const HomePage(navigation: MainNavigation(selectedIndex: 0)),
+      ),
+      GoRoute(
+        path: '/settings',
+        builder: (context, state) =>
+            const AccountPage(navigation: MainNavigation(selectedIndex: 1)),
+      ),
       GoRoute(path: '/diary', builder: (context, state) => const DiaryPage()),
       GoRoute(
         path: '/diary/new',
@@ -128,10 +143,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) =>
             DraftEditorPage(draftId: state.pathParameters['id']),
       ),
-      GoRoute(
-        path: '/account',
-        builder: (context, state) => const AccountPage(),
-      ),
+      GoRoute(path: '/account', redirect: (context, state) => '/settings'),
     ],
   );
 });

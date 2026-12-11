@@ -284,7 +284,8 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                             spacing: 8,
                             children: _secondaryActions(
                               busy,
-                              drafts.canOpenDrafts,
+                              auth.preserveLocalDrafts == true &&
+                                  drafts.canOpenDrafts,
                             ),
                           ),
                         ],

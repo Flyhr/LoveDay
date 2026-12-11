@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/online_action.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
@@ -64,20 +65,11 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
         _loadNotebook();
       },
     );
-    final online = ref.watch(
-      draftSyncControllerProvider.select((session) => session.online),
-    );
-
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
       appBar: AppBar(
         title: const Text('个人日记'),
         actions: [
-          IconButton(
-            tooltip: '账号',
-            onPressed: () => context.push('/account'),
-            icon: const Icon(Icons.account_circle_outlined),
-          ),
           PopupMenuButton<_DiaryMenuAction>(
             tooltip: '更多',
             onSelected: _handleMenu,
@@ -90,10 +82,9 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
                 value: _DiaryMenuAction.calendar,
                 child: Text('月历'),
               ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: _DiaryMenuAction.deleted,
-                enabled: online,
-                child: const Text('最近删除'),
+                child: Text('最近删除'),
               ),
             ],
           ),
@@ -314,7 +305,9 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
       case _DiaryMenuAction.calendar:
         context.push('/diary/calendar');
       case _DiaryMenuAction.deleted:
-        context.push('/diary/deleted');
+        if (requireOnlineAction(context, ref)) {
+          context.push('/diary/deleted');
+        }
     }
   }
 

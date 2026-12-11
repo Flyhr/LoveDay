@@ -114,7 +114,11 @@ class DraftSyncController extends Notifier<DraftSessionState> {
       onDetach: _handlePause,
     );
     ref.listen(authControllerProvider, (previous, next) {
-      unawaited(_applyAuth(next));
+      if (previous?.status != next.status ||
+          previous?.user?.id != next.user?.id ||
+          previous?.preserveLocalDrafts != next.preserveLocalDrafts) {
+        unawaited(_applyAuth(next));
+      }
     });
     final auth = ref.read(authControllerProvider.notifier);
     auth.onAuthenticatedTransportFailure = _handleTransportFailure;
@@ -133,6 +137,8 @@ class DraftSyncController extends Notifier<DraftSessionState> {
     unawaited(_start());
     return const DraftSessionState(status: DraftAccessStatus.loading);
   }
+
+  bool get transportUnavailable => _online && _transportFailureSeen;
 
   Future<void> _start() async {
     try {

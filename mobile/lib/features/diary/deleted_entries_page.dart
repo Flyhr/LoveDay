@@ -1,10 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/online_action.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
-import '../drafts/draft_sync_controller.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
 import 'diary_repository.dart';
@@ -88,7 +88,7 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
       if (previous == next || !mounted || _notebook == null) {
         return;
       }
-      _loadFirst(showInitial: false);
+      _loadFirst(showInitial: false, notify: false);
     });
 
     return Scaffold(
@@ -351,6 +351,17 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
   }
 
   Future<void> _loadNotebook() async {
+    if (!requireOnlineAction(context, ref)) {
+      setState(() {
+        _notebookLoading = false;
+        _notebookError = const ApiException(
+          code: ApiErrorCode.network,
+          message: networkUnavailableMessage,
+          isNetwork: true,
+        );
+      });
+      return;
+    }
     final epoch = ref.read(diarySessionEpochProvider);
     final generation = ++_notebookGeneration;
     setState(() {
@@ -371,7 +382,7 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
         _notebook = notebook;
         _notebookLoading = false;
       });
-      _loadFirst(showInitial: true);
+      _loadFirst(showInitial: true, notify: false);
     } on PersonalNotebookUnavailable {
       if (!_isNotebookCurrent(epoch, generation)) {
         return;
@@ -385,6 +396,9 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
       if (!_isNotebookCurrent(epoch, generation)) {
         return;
       }
+      if (mounted && error.isNetwork) {
+        showActionToast(context, networkUnavailableMessage);
+      }
       setState(() {
         _notebook = null;
         _notebookLoading = false;
@@ -397,9 +411,25 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
     }
   }
 
-  Future<void> _loadFirst({required bool showInitial}) async {
+  Future<void> _loadFirst({
+    required bool showInitial,
+    bool notify = true,
+  }) async {
     final notebook = _notebook;
     if (notebook == null) {
+      return;
+    }
+    if (!requireOnlineAction(context, ref, notify: notify)) {
+      if (_loading) {
+        setState(() {
+          _loading = false;
+          _error = const ApiException(
+            code: ApiErrorCode.network,
+            message: networkUnavailableMessage,
+            isNetwork: true,
+          );
+        });
+      }
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -436,6 +466,9 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
       if (!_isCurrent(epoch, generation)) {
         return;
       }
+      if (mounted && notify && error.isNetwork) {
+        showActionToast(context, networkUnavailableMessage);
+      }
       setState(() {
         _loading = false;
         _refreshing = false;
@@ -448,7 +481,7 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
     }
   }
 
-  Future<void> _loadMore() async {
+  Future<void> _loadMore({bool notify = true}) async {
     final notebook = _notebook;
     final cursor = _nextCursor;
     if (notebook == null ||
@@ -457,7 +490,8 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
         _refreshing ||
         _loadingMore ||
         _error != null ||
-        _moreError != null) {
+        _moreError != null ||
+        !requireOnlineAction(context, ref, notify: notify)) {
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -489,6 +523,9 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
     } on ApiException catch (error) {
       if (!_isCurrent(epoch, generation)) {
         return;
+      }
+      if (mounted && notify && error.isNetwork) {
+        showActionToast(context, networkUnavailableMessage);
       }
       if (error.code == ApiErrorCode.invalidCursor) {
         if (mounted) {
@@ -526,7 +563,7 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
       return;
     }
     if (_scrollController.position.extentAfter < 280) {
-      _loadMore();
+      _loadMore(notify: false);
     }
   }
 
@@ -574,9 +611,6 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
     final item = widget.item;
     final textTheme = Theme.of(context).textTheme;
     final hasTitle = item.title.isNotEmpty;
-    final online = ref.watch(
-      draftSyncControllerProvider.select((session) => session.online),
-    );
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 5),
       elevation: 0,
@@ -648,7 +682,7 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
                 busy: _restoring,
                 retryAfterSeconds: _retryAfterSeconds,
                 retryAfterGeneration: _retryAfterGeneration,
-                onPressed: online ? _restore : null,
+                onPressed: _restore,
               ),
             ),
           ],
@@ -658,10 +692,7 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
   }
 
   Future<void> _restore() async {
-    if (_restoring) {
-      return;
-    }
-    if (!ref.read(draftSyncControllerProvider).online) {
+    if (_restoring || !requireOnlineAction(context, ref)) {
       return;
     }
     final item = widget.item;
@@ -727,6 +758,9 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
     if (error.code == ApiErrorCode.idempotencyConflict) {
       _key = null;
       _keyVersion = null;
+    }
+    if (error.isNetwork) {
+      showActionToast(context, networkUnavailableMessage);
     }
     setState(() {
       _restoring = false;

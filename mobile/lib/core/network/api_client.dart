@@ -71,12 +71,14 @@ class ApiClient {
     String path, {
     Map<String, String>? queryParameters,
     bool authenticated = true,
+    Map<String, String>? headers,
   }) async {
     final data = await _request(
       'GET',
       path,
       queryParameters: queryParameters,
       authenticated: authenticated,
+      headers: headers,
     );
     return _asJsonMap(data);
   }
@@ -165,6 +167,9 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     String? usedAccess = authenticated ? readAccessToken() : null;
+    if (authenticated && usedAccess == null) {
+      throw const ApiException.unauthenticated();
+    }
     var replayed = false;
 
     while (true) {

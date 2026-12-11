@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/online_action.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
@@ -103,9 +104,6 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
     );
 
     final entry = _entry;
-    final online = ref.watch(
-      draftSyncControllerProvider.select((session) => session.online),
-    );
     if (_loading && entry == null) {
       return Scaffold(
         backgroundColor: LoveDayColors.warmWhite,
@@ -138,7 +136,7 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
               onPressed: _deleting ? null : _editEntry,
               icon: const Icon(Icons.edit_outlined),
             ),
-          if (entry.isAuthor && online && !_offline)
+          if (entry.isAuthor)
             IconButton(
               tooltip: '删除',
               onPressed: _deleting ? null : _confirmDelete,
@@ -310,7 +308,20 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
     });
 
     final session = ref.read(draftSyncControllerProvider);
-    if (!session.online && await _loadLocalEntry(epoch, generation)) {
+    if (!session.online) {
+      if (await _loadLocalEntry(epoch, generation) ||
+          !_isCurrent(epoch, generation)) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _offline = true;
+        _error = const ApiException(
+          code: ApiErrorCode.network,
+          message: networkUnavailableMessage,
+          isNetwork: true,
+        );
+      });
       return;
     }
 
@@ -409,14 +420,10 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
   }
 
   Future<void> _confirmDelete() async {
-    if (_deleting || _isActionBlocked()) {
+    if (_deleting || !requireOnlineAction(context, ref) || _isActionBlocked()) {
       return;
     }
-    if (!ref.read(draftSyncControllerProvider).online) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('联网后才能删除')));
-      return;
-    }
+    final epoch = ref.read(diarySessionEpochProvider);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -435,7 +442,9 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
         ],
       ),
     );
-    if (!mounted || confirmed != true) {
+    if (!mounted ||
+        confirmed != true ||
+        epoch != ref.read(diarySessionEpochProvider)) {
       return;
     }
     _performDelete();
@@ -443,7 +452,10 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
 
   Future<void> _performDelete() async {
     final entry = _entry;
-    if (entry == null || _deleting || _isActionBlocked()) {
+    if (entry == null ||
+        _deleting ||
+        !requireOnlineAction(context, ref) ||
+        _isActionBlocked()) {
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -528,6 +540,9 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
       return;
     }
     if (error.isNetwork || error.statusCode == 500) {
+      if (error.isNetwork) {
+        showActionToast(context, networkUnavailableMessage);
+      }
       _skipNextRevision = true;
       ref.read(diaryRevisionProvider.notifier).bump();
       _setActionError(

@@ -1,12 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/online_action.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../auth/auth_controller.dart';
 
 class AccountPage extends ConsumerStatefulWidget {
-  const AccountPage({super.key});
+  const AccountPage({super.key, required this.navigation});
+
+  final Widget navigation;
 
   @override
   ConsumerState<AccountPage> createState() => _AccountPageState();
@@ -16,32 +19,13 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   bool _loggingOut = false;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      final auth = ref.read(authControllerProvider);
-      if (auth.status == AuthStatus.authenticated &&
-          auth.user == null &&
-          !auth.isLoadingUser &&
-          auth.userError == null) {
-        ref.read(authControllerProvider.notifier).loadMe();
-      }
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    if (auth.status != AuthStatus.authenticated) {
-      return _loadingScaffold();
-    }
 
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
-      appBar: AppBar(title: const Text('账号')),
+      appBar: AppBar(title: const Text('设置')),
+      bottomNavigationBar: widget.navigation,
       body: SafeArea(
         child: Column(
           children: [
@@ -81,8 +65,16 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   Widget _accountContent(AuthState auth) {
     final user = auth.user;
     if (user == null) {
-      if (auth.isLoadingUser || auth.userError == null) {
+      if (auth.isLoadingUser) {
         return _centeredLoading();
+      }
+      if (auth.userError == null || auth.userNetworkError) {
+        return Center(
+          child: TextButton(
+            onPressed: _retryProfile,
+            child: const Text('加载账号资料'),
+          ),
+        );
       }
       return _profileError(auth);
     }
@@ -103,7 +95,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
             style: Theme.of(context).textTheme.bodyLarge
                 ?.copyWith(color: LoveDayColors.mutedInk),
           ),
-          if (auth.userError != null) ...[
+          if (auth.userError != null && !auth.userNetworkError) ...[
             const SizedBox(height: 16),
             Semantics(
               liveRegion: true,
@@ -158,14 +150,6 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     );
   }
 
-  Widget _loadingScaffold() {
-    return Scaffold(
-      backgroundColor: LoveDayColors.warmWhite,
-      appBar: AppBar(title: const Text('账号')),
-      body: SafeArea(child: _centeredLoading()),
-    );
-  }
-
   Widget _centeredLoading() {
     return Center(
       child: Semantics(
@@ -175,19 +159,28 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     );
   }
 
-  void _retryProfile() {
-    ref.read(authControllerProvider.notifier).loadMe();
+  Future<void> _retryProfile() async {
+    if (!requireOnlineAction(context, ref)) {
+      return;
+    }
+    await ref.read(authControllerProvider.notifier).loadMe();
+    if (mounted && ref.read(authControllerProvider).userNetworkError) {
+      showActionToast(context, networkUnavailableMessage);
+    }
   }
 
   Future<void> _logout() async {
-    if (_loggingOut) {
+    if (_loggingOut || !requireOnlineAction(context, ref)) {
       return;
     }
     setState(() {
       _loggingOut = true;
     });
     try {
-      await ref.read(authControllerProvider.notifier).logout();
+      final result = await ref.read(authControllerProvider.notifier).logout();
+      if (mounted && result.isNetwork) {
+        showActionToast(context, networkUnavailableMessage);
+      }
     } finally {
       if (mounted) {
         setState(() {

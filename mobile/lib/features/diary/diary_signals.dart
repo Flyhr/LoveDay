@@ -9,18 +9,16 @@ final diarySessionEpochProvider = NotifierProvider<DiarySessionEpoch, int>(
 class DiarySessionEpoch extends Notifier<int> {
   @override
   int build() {
-    ref.listen<AuthStatus>(
-      authControllerProvider.select((state) => state.status),
-      (previous, next) {
-        if (previous == next) {
-          return;
-        }
-        if (previous == AuthStatus.authenticated ||
-            next == AuthStatus.authenticated) {
-          state = state + 1;
-        }
-      },
-    );
+    ref.listen(authControllerProvider, (previous, next) {
+      final previousAccount = previous?.user?.id;
+      final nextAccount = next.user?.id;
+      if (previous?.hasSession != next.hasSession ||
+          (previousAccount != null &&
+              nextAccount != null &&
+              previousAccount != nextAccount)) {
+        state++;
+      }
+    });
     return 0;
   }
 }
