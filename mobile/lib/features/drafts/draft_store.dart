@@ -10,7 +10,12 @@ import 'draft_database.dart';
 import 'draft_models.dart';
 
 export 'draft_database.dart'
-    show Draft, PendingSyncItem, DraftSyncOperation, DraftSyncStatus;
+    show
+        CachedEntry,
+        Draft,
+        PendingSyncItem,
+        DraftSyncOperation,
+        DraftSyncStatus;
 
 DatabaseSetup draftEncryptionSetup(String passphrase) {
   if (!draftKeyPattern.hasMatch(passphrase)) {
@@ -306,7 +311,7 @@ class DraftStore {
     required String draftId,
     required String pendingItemId,
     required int draftRevision,
-    int? serverVersion,
+    Entry? serverEntry,
   }) {
     return _database.transaction(() async {
       final item =
@@ -321,9 +326,24 @@ class DraftStore {
         return false;
       }
 
+      final now = _now();
       await (_database.delete(
         _database.pendingSyncItems,
       )..where((table) => table.id.equals(item.id))).go();
+
+      // 服务器确认结果与本地清除必须同一事务：先写入服务器版本快照，
+      // 再清除匹配修订的草稿；较新的本地修订保留并以新版本续传。
+      if (serverEntry != null) {
+        final cacheState = await (_database.select(
+          _database.offlineCacheStates,
+        )..where((table) => table.id.equals(1))).getSingleOrNull();
+        final scanId =
+            cacheState != null &&
+                cacheState.notebookId == serverEntry.notebookId
+            ? cacheState.scanId
+            : 0;
+        await _writeCachedEntry(serverEntry, scanId);
+      }
 
       final draft = await findDraft(draftId);
       if (draft == null) {
@@ -335,11 +355,11 @@ class DraftStore {
         )..where((table) => table.id.equals(draftId))).go();
         return true;
       }
+      final serverVersion = serverEntry?.version;
       if (serverVersion == null || draft.entryId == null || serverVersion < 1) {
         return true;
       }
 
-      final now = _now();
       await (_database.update(
         _database.drafts,
       )..where((table) => table.id.equals(draftId))).write(
@@ -753,6 +773,203 @@ class DraftStore {
       _database.draftAccountStates,
     )..where((table) => table.id.equals(1))).getSingleOrNull();
     return state?.lastPersonalNotebookId;
+  }
+
+  /// 开始一次整本扫描；中断时已写入的页保留，下一次从第一页重扫。
+  Future<int> beginCacheScan(String notebookId) async {
+    if (notebookId.isEmpty) {
+      throw ArgumentError('notebookId must not be empty.');
+    }
+    return _database.transaction(() async {
+      final state = await (_database.select(
+        _database.offlineCacheStates,
+      )..where((table) => table.id.equals(1))).getSingleOrNull();
+      final scanId = (state?.scanId ?? 0) + 1;
+      await _database
+          .into(_database.offlineCacheStates)
+          .insertOnConflictUpdate(
+            OfflineCacheStatesCompanion.insert(
+              id: const Value(1),
+              notebookId: Value(notebookId),
+              scanId: Value(scanId),
+            ),
+          );
+      return scanId;
+    });
+  }
+
+  /// 写入一页服务器结果；版本较旧的页面不会覆盖较新的本地快照。
+  Future<void> applyCachePage({
+    required String notebookId,
+    required List<OfflineEntry> entries,
+    required int scanId,
+  }) {
+    return _database.transaction(() async {
+      for (final entry in entries) {
+        if (entry.notebookId != notebookId) {
+          throw const FormatException('Cache entry notebook mismatch.');
+        }
+        await _writeOfflineEntry(entry, scanId);
+      }
+    });
+  }
+
+  /// 仅在完整扫描成功后清理服务器已不存在的缓存；草稿与队列不受影响。
+  Future<int> completeCacheScan({
+    required String notebookId,
+    required int scanId,
+  }) {
+    return _database.transaction(() async {
+      final state = await (_database.select(
+        _database.offlineCacheStates,
+      )..where((table) => table.id.equals(1))).getSingleOrNull();
+      if (state == null ||
+          state.notebookId != notebookId ||
+          state.scanId != scanId) {
+        return 0;
+      }
+      final removed =
+          await (_database.delete(_database.cachedEntries)..where(
+                (table) =>
+                    table.notebookId.equals(notebookId) &
+                    table.scanId.isSmallerThanValue(scanId),
+              ))
+              .go();
+      await (_database.update(_database.offlineCacheStates)..where(
+            (table) => table.id.equals(1) & table.notebookId.equals(notebookId),
+          ))
+          .write(OfflineCacheStatesCompanion(completedAt: Value(_now())));
+      return removed;
+    });
+  }
+
+  Future<bool> hasCompletedCacheScan(String notebookId) async {
+    final state = await (_database.select(
+      _database.offlineCacheStates,
+    )..where((table) => table.id.equals(1))).getSingleOrNull();
+    return state?.notebookId == notebookId && state?.completedAt != null;
+  }
+
+  Future<List<CachedEntry>> listCachedEntries({
+    required String notebookId,
+    IsoDate? date,
+  }) {
+    final query = _database.select(_database.cachedEntries)
+      ..where((table) => table.notebookId.equals(notebookId))
+      ..orderBy([
+        (table) => OrderingTerm.desc(table.recordDate),
+        (table) => OrderingTerm.desc(table.id),
+      ]);
+    if (date != null) {
+      query.where((table) => table.recordDate.equals(date.value));
+    }
+    return query.get();
+  }
+
+  Future<CachedEntry?> findCachedEntry(String entryId) {
+    return (_database.select(
+      _database.cachedEntries,
+    )..where((table) => table.id.equals(entryId))).getSingleOrNull();
+  }
+
+  Future<List<Draft>> listDrafts() {
+    return (_database.select(_database.drafts)
+          ..where((table) => table.accountId.equals(scope.accountId))
+          ..orderBy([(table) => OrderingTerm.desc(table.updatedAt)]))
+        .get();
+  }
+
+  Future<void> _writeCachedEntry(Entry entry, int scanId) {
+    final companion = _cachedCompanion(
+      id: entry.id,
+      notebookId: entry.notebookId,
+      recordDate: entry.recordDate.value,
+      title: entry.title,
+      body: entry.body,
+      version: entry.version,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      isAuthor: entry.isAuthor,
+      scanId: scanId,
+    );
+    return _upsertCachedEntry(
+      id: entry.id,
+      companion: companion,
+      incomingVersion: entry.version,
+      scanId: scanId,
+    );
+  }
+
+  Future<void> _writeOfflineEntry(OfflineEntry entry, int scanId) {
+    final companion = _cachedCompanion(
+      id: entry.id,
+      notebookId: entry.notebookId,
+      recordDate: entry.recordDate.value,
+      title: entry.title,
+      body: entry.body,
+      version: entry.version,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      isAuthor: entry.isAuthor,
+      scanId: scanId,
+    );
+    return _upsertCachedEntry(
+      id: entry.id,
+      companion: companion,
+      incomingVersion: entry.version,
+      scanId: scanId,
+    );
+  }
+
+  CachedEntriesCompanion _cachedCompanion({
+    required String id,
+    required String notebookId,
+    required String recordDate,
+    required String title,
+    required String body,
+    required int version,
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    required bool isAuthor,
+    required int scanId,
+  }) {
+    return CachedEntriesCompanion(
+      id: Value(id),
+      notebookId: Value(notebookId),
+      recordDate: Value(recordDate),
+      title: Value(title),
+      body: Value(body),
+      version: Value(version),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      isAuthor: Value(isAuthor),
+      scanId: Value(scanId),
+    );
+  }
+
+  Future<void> _upsertCachedEntry({
+    required String id,
+    required CachedEntriesCompanion companion,
+    required int incomingVersion,
+    required int scanId,
+  }) async {
+    final existing = await (_database.select(
+      _database.cachedEntries,
+    )..where((table) => table.id.equals(id))).getSingleOrNull();
+    if (existing == null) {
+      await _database.into(_database.cachedEntries).insert(companion);
+      return;
+    }
+    if (existing.version < incomingVersion) {
+      await (_database.update(
+        _database.cachedEntries,
+      )..where((table) => table.id.equals(id))).write(companion);
+      return;
+    }
+    // 服务器本轮返回同条较旧版本时仍算已看见，但不覆盖本机较新快照。
+    await (_database.update(_database.cachedEntries)
+          ..where((table) => table.id.equals(id)))
+        .write(CachedEntriesCompanion(scanId: Value(scanId)));
   }
 
   Future<void> close() async {

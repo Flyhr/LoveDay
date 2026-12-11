@@ -15,6 +15,7 @@ import 'diary_models.dart';
 import 'diary_month_grid.dart';
 import 'diary_repository.dart';
 import 'diary_signals.dart';
+import 'offline_diary_view.dart';
 
 class DiaryEditorPage extends ConsumerStatefulWidget {
   const DiaryEditorPage({super.key, this.entryId, this.initialDate});
@@ -155,9 +156,7 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
                         const SizedBox(height: 12),
                         DraftPendingStatusCard(
                           pending: _draftPending!,
-                          online: ref
-                              .read(draftSyncControllerProvider)
-                              .online,
+                          online: ref.read(draftSyncControllerProvider).online,
                           enabled: !_saving,
                           onRetry: _retryPending,
                           onMarkWritten: _markWrittenPending,
@@ -364,6 +363,26 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
         return;
       }
 
+      final session = ref.read(draftSyncControllerProvider);
+      if (!session.online) {
+        final loaded = await _loadLocalEntry(entryId, store, epoch, generation);
+        if (loaded) {
+          return;
+        }
+        if (!_isCurrent(epoch, generation, store)) {
+          return;
+        }
+        setState(() {
+          _loading = false;
+          _loadError = const ApiException(
+            code: ApiErrorCode.network,
+            message: '网络不可用，请检查连接后重试',
+            isNetwork: true,
+          );
+        });
+        return;
+      }
+
       final notebook = await ref
           .read(personalDiaryRepositoryProvider)
           .findActivePersonalNotebook();
@@ -426,6 +445,20 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       if (!_isCurrent(epoch, generation, store)) {
         return;
       }
+      if (error.isNetwork) {
+        final loaded = await _loadLocalEntry(
+          widget.entryId,
+          store,
+          epoch,
+          generation,
+        );
+        if (loaded) {
+          return;
+        }
+      }
+      if (!_isCurrent(epoch, generation, store)) {
+        return;
+      }
       setState(() {
         _loading = false;
         _loadError = error;
@@ -468,6 +501,65 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       epoch: epoch,
       store: store,
     );
+  }
+
+  /// 离线打开已有日记（缓存快照）或新建（上次已确认的个人本）。
+  Future<bool> _loadLocalEntry(
+    String? entryId,
+    DraftStore store,
+    int epoch,
+    int generation,
+  ) async {
+    if (entryId != null) {
+      final local = await loadLocalEntryDetail(store, entryId);
+      if (local == null) {
+        return false;
+      }
+      if (!_isCurrent(epoch, generation, store)) {
+        return true;
+      }
+      _setControllerTexts(local.entry.title, local.entry.body);
+      setState(() {
+        _notebookId = local.entry.notebookId;
+        _draftId = null;
+        _draftPending = null;
+        _version = local.entry.version;
+        _recordDate = local.entry.recordDate;
+        _originalRecordDate = local.entry.recordDate;
+        _originalTitle = local.entry.title;
+        _originalBody = local.entry.body;
+        _dirty = false;
+        _allowPop = false;
+        _loading = false;
+        _loadError = null;
+      });
+      return true;
+    }
+
+    final notebookId = await store.readLastPersonalNotebookId();
+    if (notebookId == null) {
+      return false;
+    }
+    if (!_isCurrent(epoch, generation, store)) {
+      return true;
+    }
+    final recordDate = widget.initialDate ?? todayIsoDate();
+    _setControllerTexts('', '');
+    setState(() {
+      _notebookId = notebookId;
+      _draftId = null;
+      _draftPending = null;
+      _version = null;
+      _recordDate = recordDate;
+      _originalRecordDate = recordDate;
+      _originalTitle = '';
+      _originalBody = '';
+      _dirty = false;
+      _allowPop = false;
+      _loading = false;
+      _loadError = null;
+    });
+    return true;
   }
 
   void _setControllerTexts(String title, String body) {

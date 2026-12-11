@@ -55,6 +55,18 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
         _retryAfterSeconds = null;
       });
     });
+    ref.listen<DraftAccessStatus>(
+      draftSyncControllerProvider.select((session) => session.status),
+      (previous, next) {
+        if (previous == next || !mounted || _notebook != null) {
+          return;
+        }
+        _loadNotebook();
+      },
+    );
+    final online = ref.watch(
+      draftSyncControllerProvider.select((session) => session.online),
+    );
 
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
@@ -69,18 +81,19 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
           PopupMenuButton<_DiaryMenuAction>(
             tooltip: '更多',
             onSelected: _handleMenu,
-            itemBuilder: (context) => const [
-              PopupMenuItem(
+            itemBuilder: (context) => [
+              const PopupMenuItem(
                 value: _DiaryMenuAction.drafts,
                 child: LocalDraftsButton(label: '本地草稿'),
               ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: _DiaryMenuAction.calendar,
                 child: Text('月历'),
               ),
               PopupMenuItem(
                 value: _DiaryMenuAction.deleted,
-                child: Text('最近删除'),
+                enabled: online,
+                child: const Text('最近删除'),
               ),
             ],
           ),
@@ -137,6 +150,7 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
         child: const Text('写第一篇'),
       ),
       onOpenEntry: _openEntry,
+      onOpenDraft: _openDraft,
       bottomPadding: 96,
     );
   }
@@ -193,6 +207,20 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
       _retryAfterSeconds = null;
     });
 
+    final session = ref.read(draftSyncControllerProvider);
+    if (!session.online) {
+      final notebook = await _localNotebook();
+      if (!_isCurrent(epoch, generation)) {
+        return;
+      }
+      setState(() {
+        _notebook = notebook;
+        _loading = false;
+        _error = notebook == null ? _networkError() : null;
+      });
+      return;
+    }
+
     try {
       final notebook = await ref
           .read(personalDiaryRepositoryProvider)
@@ -220,6 +248,19 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
       if (!_isCurrent(epoch, generation)) {
         return;
       }
+      if (error.isNetwork) {
+        final notebook = await _localNotebook();
+        if (!_isCurrent(epoch, generation)) {
+          return;
+        }
+        if (notebook != null) {
+          setState(() {
+            _notebook = notebook;
+            _loading = false;
+          });
+          return;
+        }
+      }
       setState(() {
         _notebook = null;
         _loading = false;
@@ -230,6 +271,34 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
         }
       });
     }
+  }
+
+  Future<Notebook?> _localNotebook() async {
+    final store = ref.read(draftSyncControllerProvider).store;
+    if (store == null) {
+      return null;
+    }
+    try {
+      final id = await store.readLastPersonalNotebookId();
+      if (id == null) {
+        return null;
+      }
+      return Notebook(
+        id: id,
+        kind: NotebookKind.personal,
+        status: NotebookStatus.active,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  ApiException _networkError() {
+    return const ApiException(
+      code: ApiErrorCode.network,
+      message: '网络不可用，请检查连接后重试',
+      isNetwork: true,
+    );
   }
 
   bool _isCurrent(int epoch, int generation) {
@@ -255,5 +324,9 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
 
   void _openEntry(EntrySummary entry) {
     context.push('/diary/${entry.id}');
+  }
+
+  void _openDraft(String draftId) {
+    context.push('/drafts/$draftId');
   }
 }

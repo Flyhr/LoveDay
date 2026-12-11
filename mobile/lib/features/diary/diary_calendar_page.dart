@@ -13,6 +13,7 @@ import 'diary_month_grid.dart';
 import 'diary_repository.dart';
 import 'diary_requests.dart';
 import 'diary_signals.dart';
+import 'offline_diary_view.dart';
 
 class DiaryCalendarPage extends ConsumerStatefulWidget {
   const DiaryCalendarPage({super.key});
@@ -79,6 +80,19 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
       }
       _loadCalendar();
     });
+    ref.listen<DraftAccessStatus>(
+      draftSyncControllerProvider.select((session) => session.status),
+      (previous, next) {
+        if (previous == next || !mounted) {
+          return;
+        }
+        if (_notebook == null) {
+          _loadNotebook();
+        } else {
+          _loadCalendar();
+        }
+      },
+    );
 
     return Scaffold(
       backgroundColor: LoveDayColors.warmWhite,
@@ -228,6 +242,7 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
               child: const Text('写这一天'),
             ),
             onOpenEntry: _openEntry,
+            onOpenDraft: _openDraft,
           ),
         ),
       ],
@@ -353,6 +368,23 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
       _notebookRetryAfterSeconds = null;
     });
 
+    final session = ref.read(draftSyncControllerProvider);
+    if (!session.online) {
+      final notebook = await _localNotebook();
+      if (!_isNotebookCurrent(epoch, generation)) {
+        return;
+      }
+      setState(() {
+        _notebook = notebook;
+        _loading = false;
+        _notebookError = notebook == null ? _networkError() : null;
+      });
+      if (notebook != null) {
+        _loadCalendar();
+      }
+      return;
+    }
+
     try {
       final notebook = await ref
           .read(personalDiaryRepositoryProvider)
@@ -381,6 +413,20 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
       if (!_isNotebookCurrent(epoch, generation)) {
         return;
       }
+      if (error.isNetwork) {
+        final notebook = await _localNotebook();
+        if (!_isNotebookCurrent(epoch, generation)) {
+          return;
+        }
+        if (notebook != null) {
+          setState(() {
+            _notebook = notebook;
+            _loading = false;
+          });
+          _loadCalendar();
+          return;
+        }
+      }
       setState(() {
         _notebook = null;
         _loading = false;
@@ -391,6 +437,34 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
         }
       });
     }
+  }
+
+  Future<Notebook?> _localNotebook() async {
+    final store = ref.read(draftSyncControllerProvider).store;
+    if (store == null) {
+      return null;
+    }
+    try {
+      final id = await store.readLastPersonalNotebookId();
+      if (id == null) {
+        return null;
+      }
+      return Notebook(
+        id: id,
+        kind: NotebookKind.personal,
+        status: NotebookStatus.active,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  ApiException _networkError() {
+    return const ApiException(
+      code: ApiErrorCode.network,
+      message: '网络不可用，请检查连接后重试',
+      isNetwork: true,
+    );
   }
 
   Future<void> _loadCalendar() async {
@@ -407,10 +481,33 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
       _calendarRetryAfterSeconds = null;
     });
 
+    final session = ref.read(draftSyncControllerProvider);
     try {
-      final calendar = await ref
-          .read(personalDiaryRepositoryProvider)
-          .getCalendar(CalendarQuery(notebookId: notebook.id, month: month));
+      Calendar calendar;
+      if (!session.online) {
+        final local = await _localCalendar(notebook.id);
+        if (local == null) {
+          throw _networkError();
+        }
+        calendar = local;
+      } else {
+        try {
+          calendar = await ref
+              .read(personalDiaryRepositoryProvider)
+              .getCalendar(
+                CalendarQuery(notebookId: notebook.id, month: month),
+              );
+        } on ApiException catch (error) {
+          if (!error.isNetwork) {
+            rethrow;
+          }
+          final local = await _localCalendar(notebook.id);
+          if (local == null) {
+            rethrow;
+          }
+          calendar = local;
+        }
+      }
       if (!_isCalendarCurrent(epoch, generation)) {
         return;
       }
@@ -440,6 +537,30 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
           _calendarRetryAfterGeneration++;
         }
       });
+    }
+  }
+
+  Future<Calendar?> _localCalendar(String notebookId) async {
+    final store = ref.read(draftSyncControllerProvider).store;
+    if (store == null) {
+      return null;
+    }
+    try {
+      final counts = await loadLocalCalendarCounts(
+        store,
+        notebookId: notebookId,
+        month: _month,
+      );
+      if (counts.isEmpty && !await store.hasCompletedCacheScan(notebookId)) {
+        return null;
+      }
+      final days = [
+        for (final entry in counts.entries)
+          CalendarDay(date: entry.key, count: entry.value),
+      ]..sort((a, b) => a.date.value.compareTo(b.date.value));
+      return Calendar(month: _month, days: days);
+    } on Object {
+      return null;
     }
   }
 
@@ -474,6 +595,10 @@ class _DiaryCalendarPageState extends ConsumerState<DiaryCalendarPage> {
 
   void _openEntry(EntrySummary entry) {
     context.push('/diary/${entry.id}');
+  }
+
+  void _openDraft(String draftId) {
+    context.push('/drafts/$draftId');
   }
 
   void _createForDate(IsoDate date) {

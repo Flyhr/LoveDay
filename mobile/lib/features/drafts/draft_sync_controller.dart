@@ -16,6 +16,7 @@ import 'draft_models.dart';
 import 'draft_providers.dart';
 import 'draft_registry.dart';
 import 'draft_store.dart';
+import 'offline_cache_pager.dart';
 
 enum DraftAccessStatus { loading, locked, offline, online, error }
 
@@ -94,7 +95,12 @@ class DraftSyncController extends Notifier<DraftSessionState> {
   int _applyGeneration = 0;
   int _networkRetries = 0;
   Future<void>? _syncFuture;
+  Future<void>? _cacheFuture;
+  bool _cacheNeedsRefreshAfterReconnect = false;
   Timer? _retryTimer;
+  Timer? _reconnectTimer;
+  bool _reconnectProbeInFlight = false;
+  bool _transportFailureSeen = false;
 
   @override
   DraftSessionState build() {
@@ -110,9 +116,18 @@ class DraftSyncController extends Notifier<DraftSessionState> {
     ref.listen(authControllerProvider, (previous, next) {
       unawaited(_applyAuth(next));
     });
+    final auth = ref.read(authControllerProvider.notifier);
+    auth.onAuthenticatedTransportFailure = _handleTransportFailure;
     ref.onDispose(() {
       _disposed = true;
       _retryTimer?.cancel();
+      _reconnectTimer?.cancel();
+      if (identical(
+        auth.onAuthenticatedTransportFailure,
+        _handleTransportFailure,
+      )) {
+        auth.onAuthenticatedTransportFailure = null;
+      }
       _lifecycle?.dispose();
     });
     unawaited(_start());
@@ -166,6 +181,7 @@ class DraftSyncController extends Notifier<DraftSessionState> {
         await _activateOnline(scope, generation);
         return;
       case AuthStatus.restoreFailure:
+      case AuthStatus.localOnly:
         await _openOffline(generation);
         return;
       case AuthStatus.unauthenticated:
@@ -191,6 +207,9 @@ class DraftSyncController extends Notifier<DraftSessionState> {
   }
 
   Future<void> _activateOnline(DraftAccountScope scope, int generation) async {
+    _transportFailureSeen = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     try {
       await _accessStore.write(scope: scope, unlocked: true);
       _access = DraftAccessRecord(scope: scope, unlocked: true);
@@ -220,7 +239,7 @@ class DraftSyncController extends Notifier<DraftSessionState> {
         store: _store,
         syncing: state.syncing,
       );
-      unawaited(syncNow());
+      unawaited(_syncThenRefreshCache());
       return;
     }
 
@@ -259,10 +278,13 @@ class DraftSyncController extends Notifier<DraftSessionState> {
     _storeScope = scope;
     _online = true;
     state = DraftSessionState(status: DraftAccessStatus.online, store: store);
-    unawaited(syncNow());
+    unawaited(_syncThenRefreshCache());
   }
 
   Future<void> _openOffline(int generation) async {
+    _transportFailureSeen = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     final record = _access;
     if (record == null ||
         !record.unlocked ||
@@ -355,6 +377,9 @@ class DraftSyncController extends Notifier<DraftSessionState> {
     _store = null;
     _storeScope = null;
     _online = false;
+    _transportFailureSeen = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     if (scope != null) {
       _retireScope(scope);
     }
@@ -362,7 +387,7 @@ class DraftSyncController extends Notifier<DraftSessionState> {
 
   void _retireScope(DraftAccountScope scope) {
     _retiredScopes.add(scope);
-    if (_syncFuture == null) {
+    if (_syncFuture == null && _cacheFuture == null) {
       unawaited(_closeRetired());
     }
   }
@@ -395,7 +420,11 @@ class DraftSyncController extends Notifier<DraftSessionState> {
       return;
     }
     try {
+      final previous = await store.readLastPersonalNotebookId();
       await store.saveLastPersonalNotebookId(notebookId);
+      if (previous != notebookId && _online && _foreground && !_disposed) {
+        unawaited(refreshOfflineCache());
+      }
     } on Object {
       // The identifier is an offline convenience, not a source of truth.
     }
@@ -458,6 +487,7 @@ class DraftSyncController extends Notifier<DraftSessionState> {
       onSaved(result);
 
       if (!_online) {
+        ref.read(diaryRevisionProvider.notifier).bump();
         return const DraftSaveOffline();
       }
       await syncNow(manual: true);
@@ -504,6 +534,7 @@ class DraftSyncController extends Notifier<DraftSessionState> {
       unconfirmedConfirmed: unconfirmedConfirmed,
     );
     if (outcome == DraftDeleteOutcome.deleted) {
+      ref.read(diaryRevisionProvider.notifier).bump();
       unawaited(_scheduleNextRetryFromStore(store, _epoch));
     }
     return outcome;
@@ -561,10 +592,214 @@ class DraftSyncController extends Notifier<DraftSessionState> {
         if (identical(_syncFuture, future)) {
           _syncFuture = null;
         }
+        if (_cacheFuture == null) {
+          await _closeRetired();
+        }
       }
       if (!await _hasImmediatelyDueWork()) {
+        _refreshCacheAfterReconnect();
         return;
       }
+    }
+    _refreshCacheAfterReconnect();
+  }
+
+  Future<void> _syncThenRefreshCache() async {
+    await syncNow();
+    if (_disposed || !_online || _store == null) {
+      return;
+    }
+    try {
+      await refreshOfflineCache();
+    } on Object {
+      // 拉取失败时保留已缓存页；下一次登录、回前台或手动刷新会重扫。
+    }
+  }
+
+  /// 单飞拉取整本纯文字缓存；上传队列完成后才开始，失败不清理旧缓存。
+  Future<void> refreshOfflineCache() async {
+    if (_disposed || !_online || !_foreground || _cacheFuture != null) {
+      return;
+    }
+    final startedEpoch = _epoch;
+    final startedStore = _store;
+    final future = _refreshOfflineCacheOnce();
+    _cacheFuture = future;
+    try {
+      await future;
+    } on Object {
+      // 拉取失败保留已有页与草稿；下一次触发从头重扫。
+    } finally {
+      if (identical(_cacheFuture, future)) {
+        _cacheFuture = null;
+      }
+      if (_syncFuture == null) {
+        await _closeRetired();
+      }
+      // 等待期间切换了账号或草稿库时，旧扫描不得写入新账号；
+      // 为当前已就绪的上下文补一次拉取。
+      if (!_disposed &&
+          _online &&
+          _foreground &&
+          _store != null &&
+          (startedEpoch != _epoch || !identical(startedStore, _store))) {
+        unawaited(refreshOfflineCache());
+      }
+    }
+  }
+
+  Future<void> _refreshOfflineCacheOnce() async {
+    final store = _store;
+    final epoch = _epoch;
+    if (store == null) {
+      return;
+    }
+    await syncNow();
+    if (_disposed ||
+        !_online ||
+        !_foreground ||
+        epoch != _epoch ||
+        !identical(store, _store)) {
+      return;
+    }
+    final notebookId = await store.readLastPersonalNotebookId();
+    if (notebookId == null) {
+      return;
+    }
+    final scanId = await store.beginCacheScan(notebookId);
+    final pager = OfflineCachePager(
+      notebookId: notebookId,
+      fetchPage: (cursor) => ref
+          .read(personalDiaryRepositoryProvider)
+          .listOfflineEntries(
+            OfflineEntryQuery(notebookId: notebookId, cursor: cursor),
+          ),
+      applyPage: (entries) => store.applyCachePage(
+        notebookId: notebookId,
+        entries: entries,
+        scanId: scanId,
+      ),
+      isCurrent: () => _cacheContextCurrent(epoch, store),
+      waitForRetry: (seconds) =>
+          _waitBeforeCacheRetry(seconds, epoch: epoch, store: store),
+    );
+    if (!await pager.run()) {
+      return;
+    }
+    if (!_cacheContextCurrent(epoch, store)) {
+      return;
+    }
+    await store.completeCacheScan(notebookId: notebookId, scanId: scanId);
+  }
+
+  bool _cacheContextCurrent(int epoch, DraftStore store) {
+    return !_disposed &&
+        _online &&
+        _foreground &&
+        epoch == _epoch &&
+        identical(store, _store);
+  }
+
+  /// 429/503 在同一扫描与 cursor 上按 Retry-After 等待；账号、前台或在线
+  /// 状态变化时立即取消，旧重试不会写入新账号。
+  Future<bool> _waitBeforeCacheRetry(
+    int seconds, {
+    required int epoch,
+    required DraftStore store,
+  }) async {
+    final delay = Duration(seconds: seconds < 1 ? 1 : seconds);
+    final stopwatch = Stopwatch()..start();
+    while (stopwatch.elapsed < delay) {
+      if (!_cacheContextCurrent(epoch, store)) {
+        return false;
+      }
+      final remaining = delay - stopwatch.elapsed;
+      final chunk = remaining > const Duration(seconds: 1)
+          ? const Duration(seconds: 1)
+          : remaining;
+      await Future<void>.delayed(chunk);
+    }
+    return _cacheContextCurrent(epoch, store);
+  }
+
+  void _refreshCacheAfterReconnect() {
+    if (!_cacheNeedsRefreshAfterReconnect) {
+      return;
+    }
+    _cacheNeedsRefreshAfterReconnect = false;
+    if (_disposed ||
+        !_online ||
+        !_foreground ||
+        _cacheFuture != null ||
+        _store == null) {
+      return;
+    }
+    unawaited(refreshOfflineCache());
+  }
+
+  void _handleTransportFailure() {
+    _transportFailureSeen = true;
+    if (_disposed || !_online || !_foreground) {
+      return;
+    }
+    _scheduleReconnectProbe();
+  }
+
+  void _scheduleReconnectProbe() {
+    if (_disposed ||
+        !_online ||
+        !_foreground ||
+        _reconnectTimer != null ||
+        _reconnectProbeInFlight) {
+      return;
+    }
+    _reconnectTimer = Timer(const Duration(seconds: 30), () {
+      _reconnectTimer = null;
+      unawaited(_runReconnectProbe());
+    });
+  }
+
+  Future<void> _runReconnectProbe() async {
+    if (_disposed || !_online || !_foreground) {
+      return;
+    }
+    _reconnectProbeInFlight = true;
+    try {
+      final reachable = await ref
+          .read(authControllerProvider.notifier)
+          .probeServerReachable();
+      if (_disposed || !_online || !_foreground) {
+        return;
+      }
+      if (!reachable) {
+        return;
+      }
+      _transportFailureSeen = false;
+      await _syncThenRefreshCache();
+      if (_disposed || !_online || !_foreground) {
+        return;
+      }
+      ref.read(diaryRevisionProvider.notifier).bump();
+    } finally {
+      _reconnectProbeInFlight = false;
+      if (_transportFailureSeen &&
+          !_disposed &&
+          _online &&
+          _foreground &&
+          _reconnectTimer == null) {
+        _scheduleReconnectProbe();
+      }
+    }
+  }
+
+  Future<void> _resumeAfterBackground() async {
+    _transportFailureSeen = false;
+    await _syncThenRefreshCache();
+    if (_transportFailureSeen) {
+      _scheduleReconnectProbe();
+    } else {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
     }
   }
 
@@ -682,8 +917,11 @@ class DraftSyncController extends Notifier<DraftSessionState> {
             draftId: claim.started.draftId,
             pendingItemId: claim.started.id,
             draftRevision: claim.started.draftRevision,
-            serverVersion: entry.version,
+            serverEntry: entry,
           );
+          if (_networkRetries > 0) {
+            _cacheNeedsRefreshAfterReconnect = true;
+          }
           _networkRetries = 0;
           if (epoch == _epoch && _online && !_disposed) {
             ref.read(diaryRevisionProvider.notifier).bump();
@@ -711,7 +949,9 @@ class DraftSyncController extends Notifier<DraftSessionState> {
       }
     } finally {
       _setSyncing(false);
-      await _closeRetired();
+      if (_cacheFuture == null) {
+        await _closeRetired();
+      }
       await _scheduleNextRetryFromStore(store, epoch);
     }
   }
@@ -910,10 +1150,6 @@ class DraftSyncController extends Notifier<DraftSessionState> {
             item.nextAttemptAt == null) {
           continue;
         }
-        if (item.lastErrorCode == 'NETWORK_ERROR' &&
-            _networkRetries > _maxNetworkRetries) {
-          continue;
-        }
         if (earliest == null || item.nextAttemptAt!.isBefore(earliest)) {
           earliest = item.nextAttemptAt;
         }
@@ -949,8 +1185,10 @@ class DraftSyncController extends Notifier<DraftSessionState> {
     _networkRetries = 0;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     if (_online) {
-      unawaited(syncNow());
+      unawaited(_resumeAfterBackground());
     }
   }
 
@@ -958,5 +1196,7 @@ class DraftSyncController extends Notifier<DraftSessionState> {
     _foreground = false;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
   }
 }

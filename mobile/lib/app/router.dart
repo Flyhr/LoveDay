@@ -15,6 +15,51 @@ import '../features/drafts/draft_editor_page.dart';
 import '../features/drafts/draft_list_page.dart';
 import '../features/drafts/draft_sync_controller.dart';
 
+/// 纯路由决策，便于覆盖冷启动、401 重登与本地模式的状态序列。
+String? resolveRouteRedirect({
+  required bool authenticated,
+  required bool localOnly,
+  required bool canOpenDrafts,
+  required String location,
+}) {
+  final isDraftsRoute =
+      location == '/drafts' || location.startsWith('/drafts/');
+  final isDiaryRoute = location == '/diary' || location.startsWith('/diary/');
+  if (location == '/') {
+    if (authenticated) {
+      return '/diary';
+    }
+    return localOnly && canOpenDrafts ? '/diary' : '/auth';
+  }
+  if (authenticated) {
+    if (location == '/account' || isDiaryRoute || isDraftsRoute) {
+      return null;
+    }
+    return '/diary';
+  }
+  if (localOnly) {
+    if (!canOpenDrafts) {
+      return '/auth';
+    }
+    if (isDraftsRoute) {
+      return null;
+    }
+    // 最近删除只有服务端数据与恢复动作，本地模式不开放入口。
+    if (location == '/diary/deleted') {
+      return '/diary';
+    }
+    if (isDiaryRoute) {
+      return null;
+    }
+    // 草稿库异步就绪后，初始 /auth 与账号入口回到本地时间线。
+    return '/diary';
+  }
+  if (isDraftsRoute && canOpenDrafts) {
+    return null;
+  }
+  return location == '/auth' ? null : '/auth';
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<int>(0);
   ref.listen(authControllerProvider, (previous, next) {
@@ -34,24 +79,12 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
       final drafts = ref.read(draftSyncControllerProvider);
-      final location = state.matchedLocation;
-      final isDraftsRoute =
-          location == '/drafts' || location.startsWith('/drafts/');
-      if (location == '/') {
-        return auth.isAuthenticated ? '/diary' : '/auth';
-      }
-      if (auth.isAuthenticated) {
-        final isDiaryRoute =
-            location == '/diary' || location.startsWith('/diary/');
-        if (location == '/account' || isDiaryRoute || isDraftsRoute) {
-          return null;
-        }
-        return '/diary';
-      }
-      if (isDraftsRoute && drafts.canOpenDrafts) {
-        return null;
-      }
-      return location == '/auth' ? null : '/auth';
+      return resolveRouteRedirect(
+        authenticated: auth.isAuthenticated,
+        localOnly: auth.status == AuthStatus.localOnly,
+        canOpenDrafts: drafts.canOpenDrafts,
+        location: state.matchedLocation,
+      );
     },
     routes: [
       GoRoute(path: '/auth', builder: (context, state) => const AuthPage()),

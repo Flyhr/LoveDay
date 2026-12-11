@@ -33,6 +33,18 @@ class DeletedEntryListQuery {
   final int limit;
 }
 
+class OfflineEntryQuery {
+  OfflineEntryQuery({required this.notebookId, this.cursor, this.limit = 25}) {
+    if (limit < 1 || limit > 50) {
+      throw ArgumentError.value(limit, 'limit', 'Must be between 1 and 50.');
+    }
+  }
+
+  final String notebookId;
+  final String? cursor;
+  final int limit;
+}
+
 class CalendarQuery {
   const CalendarQuery({required this.notebookId, required this.month});
 

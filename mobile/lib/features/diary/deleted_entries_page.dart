@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
 import 'diary_repository.dart';
@@ -573,6 +574,9 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
     final item = widget.item;
     final textTheme = Theme.of(context).textTheme;
     final hasTitle = item.title.isNotEmpty;
+    final online = ref.watch(
+      draftSyncControllerProvider.select((session) => session.online),
+    );
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 5),
       elevation: 0,
@@ -644,7 +648,7 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
                 busy: _restoring,
                 retryAfterSeconds: _retryAfterSeconds,
                 retryAfterGeneration: _retryAfterGeneration,
-                onPressed: _restore,
+                onPressed: online ? _restore : null,
               ),
             ),
           ],
@@ -655,6 +659,9 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
 
   Future<void> _restore() async {
     if (_restoring) {
+      return;
+    }
+    if (!ref.read(draftSyncControllerProvider).online) {
       return;
     }
     final item = widget.item;

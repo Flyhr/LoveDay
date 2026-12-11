@@ -38,6 +38,18 @@ class PersonalDiaryApi {
     return _parse(EntryPage.fromJson, json);
   }
 
+  Future<OfflineEntryPage> listOfflineEntries(OfflineEntryQuery query) async {
+    final json = await _client.getJson(
+      'entries/offline',
+      queryParameters: {
+        'notebookId': query.notebookId,
+        'cursor': ?query.cursor,
+        'limit': '${query.limit}',
+      },
+    );
+    return _parse(OfflineEntryPage.fromJson, json);
+  }
+
   Future<DeletedEntryPage> listDeletedEntries(
     DeletedEntryListQuery query,
   ) async {

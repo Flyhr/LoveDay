@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
 import '../config/app_config.dart';
@@ -6,6 +8,16 @@ import 'api_exception.dart';
 typedef AccessTokenReader = String? Function();
 typedef AccessTokenRefresher = Future<String> Function(String staleAccessToken);
 typedef SessionRejectedHandler = void Function(String failedAccessToken);
+typedef TransportUnavailableHandler = void Function(String failedAccessToken);
+
+/// 仅确认连接建立阶段就失败；响应头收全前断开等结果不明一律返回 false。
+bool isDioTransportDefinitelyNotSent(DioException error) {
+  if (error.type == DioExceptionType.connectionTimeout) {
+    return true;
+  }
+  return error.type == DioExceptionType.connectionError &&
+      error.error is SocketException;
+}
 
 class ApiClient {
   ApiClient({
@@ -13,6 +25,7 @@ class ApiClient {
     required this.readAccessToken,
     required this.refreshAccessToken,
     required this.onSessionRejected,
+    required this.onTransportUnavailable,
   }) : _dio = Dio(
          BaseOptions(
            baseUrl: config.apiOrigin.replace(path: '/api/v1/').toString(),
@@ -29,6 +42,30 @@ class ApiClient {
   final AccessTokenReader readAccessToken;
   final AccessTokenRefresher refreshAccessToken;
   final SessionRejectedHandler onSessionRejected;
+  final TransportUnavailableHandler onTransportUnavailable;
+
+  /// 无鉴权的轻量可达性探测；超时或非 200 均视为不可达。
+  Future<bool> probeHealth() async {
+    try {
+      final response = await _dio
+          .get<dynamic>(
+            'health',
+            options: Options(
+              method: 'GET',
+              sendTimeout: const Duration(seconds: 3),
+              receiveTimeout: const Duration(seconds: 3),
+              headers: const {'Accept': Headers.jsonContentType},
+            ),
+          )
+          .timeout(const Duration(seconds: 3));
+      final data = response.data;
+      return response.statusCode == 200 &&
+          data is Map &&
+          data['status'] == 'ok';
+    } on Object {
+      return false;
+    }
+  }
 
   Future<Map<String, Object?>> getJson(
     String path, {
@@ -147,6 +184,12 @@ class ApiClient {
         return response.data;
       } on DioException catch (error) {
         final apiError = _toApiException(error);
+        if (apiError.isNetwork &&
+            apiError.isDefinitelyNotSent &&
+            authenticated &&
+            usedAccess != null) {
+          onTransportUnavailable(usedAccess);
+        }
         if (!authenticated || !allowRefresh || apiError.statusCode != 401) {
           throw apiError;
         }
@@ -181,10 +224,11 @@ class ApiClient {
   ApiException _toApiException(DioException error) {
     final response = error.response;
     if (response == null) {
-      return const ApiException(
+      return ApiException(
         code: ApiErrorCode.network,
         message: '网络不可用，请检查连接后重试',
         isNetwork: true,
+        isDefinitelyNotSent: isDioTransportDefinitelyNotSent(error),
       );
     }
 

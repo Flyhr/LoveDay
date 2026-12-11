@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_providers.dart';
@@ -11,7 +12,13 @@ import 'auth_api.dart';
 import 'auth_models.dart';
 import 'session_store.dart';
 
-enum AuthStatus { restoring, unauthenticated, authenticated, restoreFailure }
+enum AuthStatus {
+  restoring,
+  unauthenticated,
+  authenticated,
+  restoreFailure,
+  localOnly,
+}
 
 class AuthState {
   const AuthState({
@@ -71,6 +78,10 @@ class AuthState {
          restoreRetryAfterSeconds: retryAfterSeconds,
          restoreRetryAfterGeneration: retryAfterGeneration,
        );
+
+  /// 网络不可达时仅使用已确认归属的本地数据，不视为远程认证。
+  const AuthState.localOnly({String? notice})
+    : this(status: AuthStatus.localOnly, notice: notice);
 
   final AuthStatus status;
   final User? user;
@@ -136,6 +147,8 @@ final sharedApiClientProvider = Provider<ApiClient>((ref) {
 });
 
 class AuthController extends Notifier<AuthState> {
+  static const _probeInterval = Duration(seconds: 30);
+
   late final AppConfig _config;
   late final SessionStore _store;
   late final ApiClient _apiClient;
@@ -150,6 +163,15 @@ class AuthController extends Notifier<AuthState> {
   int _epoch = 0;
   bool _operationInProgress = false;
   bool _started = false;
+  AppLifecycleListener? _lifecycle;
+  Timer? _probeTimer;
+  bool _foreground = true;
+  bool _probeInFlight = false;
+  Duration _probeDelay = _probeInterval;
+
+  /// 已认证会话收到明确未发出的传输失败时通知当前离线写入状态，
+  /// 由其在保持登录态的同时做前台可达性探测，避免清空编辑器输入。
+  void Function()? onAuthenticatedTransportFailure;
 
   @override
   AuthState build() {
@@ -160,8 +182,19 @@ class AuthController extends Notifier<AuthState> {
       readAccessToken: () => _accessToken,
       refreshAccessToken: _refreshAccessToken,
       onSessionRejected: _onSessionRejected,
+      onTransportUnavailable: _onTransportUnavailable,
     );
     _authApi = AuthApi(_apiClient);
+    _lifecycle = AppLifecycleListener(
+      onResume: _handleLifecycleResume,
+      onPause: _handleLifecyclePause,
+      onHide: _handleLifecyclePause,
+      onDetach: _handleLifecyclePause,
+    );
+    ref.onDispose(() {
+      _probeTimer?.cancel();
+      _lifecycle?.dispose();
+    });
     if (!_started) {
       _started = true;
       Future<void>.microtask(restoreSession);
@@ -187,14 +220,28 @@ class AuthController extends Notifier<AuthState> {
       }
 
       if (record.rotationPending) {
-        _discardSession(notice: '上次登录未完成，请重新登录');
-        await _clearStorageBestEffort();
+        // 上次轮换结果不明，禁止重发旧令牌；服务器可达后改为手动登录，
+        // 但保留已确认归属的本地入口与数据。
+        if (await _probeHealth()) {
+          _discardSession(notice: '上次登录未完成，请重新登录', preserveLocalDrafts: true);
+          _probeTimer?.cancel();
+        } else {
+          _enterLocalOnly();
+          _scheduleProbe();
+        }
         return;
       }
 
       final refreshToken = record.refreshToken;
       if (refreshToken == null) {
         state = const AuthState.unauthenticated();
+        return;
+      }
+
+      // 网络不可达时不尝试刷新，避免无谓消费令牌；只探测可达性。
+      if (!await _probeHealth()) {
+        _enterLocalOnly();
+        _scheduleProbe();
         return;
       }
 
@@ -220,16 +267,21 @@ class AuthController extends Notifier<AuthState> {
           );
           return;
         }
-        final notice = error.code == ApiErrorCode.invalidRefreshToken
-            ? '登录已失效，请重新登录'
-            : error.isNetwork
-            ? '网络异常，请重新登录'
-            : '登录状态无法确认，请重新登录';
-        await _endSession(
-          notice: notice,
-          epoch: epoch,
-          preserveLocalDrafts: error.isNetwork,
-        );
+        if (error.isNetwork) {
+          await _handleUnknownRefresh(
+            refreshToken: refreshToken,
+            epoch: epoch,
+            error: error,
+          );
+          return;
+        }
+        if (error.code == ApiErrorCode.invalidRefreshToken) {
+          await _endSession(notice: '登录已失效，请重新登录', epoch: epoch);
+          return;
+        }
+        // 服务器已可达但结果不明：保留轮换标记，不重发旧令牌。
+        _enterLocalOnly(notice: '登录状态需要重新确认，请重新登录');
+        _scheduleProbe();
         return;
       } on _StaleSession {
         return;
@@ -241,6 +293,7 @@ class AuthController extends Notifier<AuthState> {
       if (epoch != _epoch) {
         return;
       }
+      _cancelProbe();
       state = const AuthState.authenticated();
       unawaited(loadMe());
     } finally {
@@ -627,17 +680,22 @@ class AuthController extends Notifier<AuthState> {
         );
         rethrow;
       }
-      final notice = error.code == ApiErrorCode.invalidRefreshToken
-          ? '登录已失效，请重新登录'
-          : error.isNetwork
-          ? '网络异常，请重新登录'
-          : '登录状态无法确认，请重新登录';
-      await _endSession(
-        notice: notice,
-        epoch: epoch,
-        preserveLocalDrafts: error.isNetwork,
-      );
-      throw const ApiException.unauthenticated();
+      if (error.isNetwork) {
+        await _handleUnknownRefresh(
+          refreshToken: refreshToken,
+          epoch: epoch,
+          error: error,
+        );
+        rethrow;
+      }
+      if (error.code == ApiErrorCode.invalidRefreshToken) {
+        await _endSession(notice: '登录已失效，请重新登录', epoch: epoch);
+        throw const ApiException.unauthenticated();
+      }
+      // 服务器可达但刷新结果不明：保留轮换标记与本地入口，不重发旧令牌。
+      _enterLocalOnly(notice: '登录状态需要重新确认，请重新登录');
+      _scheduleProbe();
+      rethrow;
     } on _StaleSession {
       final current = _accessToken;
       if (current != null) {
@@ -681,6 +739,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   void _discardSession({String? notice, bool preserveLocalDrafts = false}) {
+    _cancelProbe();
     _epoch++;
     _registrationEpoch++;
     _accessToken = null;
@@ -691,6 +750,193 @@ class AuthController extends Notifier<AuthState> {
       notice: notice,
       preserveLocalDrafts: preserveLocalDrafts,
     );
+  }
+
+  void _enterLocalOnly({String? notice}) {
+    _epoch++;
+    _accessToken = null;
+    _refreshFuture = null;
+    _meFuture = null;
+    _probeDelay = _probeInterval;
+    state = AuthState.localOnly(notice: notice);
+  }
+
+  /// 已认证会话的受保护请求明确未发出（连接未建立）时通知本地写入状态
+  /// 做前台探测；保持登录态与页面输入。迟到旧账号通知必须忽略。
+  void _onTransportUnavailable(String failedAccessToken) {
+    if (!_foreground || _accessToken != failedAccessToken) {
+      return;
+    }
+    final user = state.user;
+    if (state.status != AuthStatus.authenticated || user == null) {
+      return;
+    }
+    onAuthenticatedTransportFailure?.call();
+  }
+
+  /// 供本地写入状态做无鉴权可达性探测。
+  Future<bool> probeServerReachable() => _apiClient.probeHealth();
+
+  Future<void> _handleUnknownRefresh({
+    required String refreshToken,
+    required int epoch,
+    required ApiException error,
+  }) async {
+    if (epoch != _epoch) {
+      return;
+    }
+    if (error.isDefinitelyNotSent) {
+      try {
+        await _store.clearRotationPending();
+      } on SessionStorageException {
+        // 标记保留只会让下一次刷新更保守，不会重发旧令牌。
+      }
+      _enterLocalOnly();
+      _scheduleProbe();
+      return;
+    }
+    // 请求可能已到达服务器：轮换标记保留，旧令牌不得重发。
+    _enterLocalOnly(notice: '登录状态需要重新确认，请重新登录');
+    _scheduleProbe();
+  }
+
+  Future<bool> _probeHealth() => _apiClient.probeHealth();
+
+  /// 手动触发一次可达性探测；非本地模式时无操作。
+  Future<void> probeConnection() async {
+    if (state.status != AuthStatus.localOnly) {
+      return;
+    }
+    _probeDelay = _probeInterval;
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    await _probeAndRecover();
+  }
+
+  void _scheduleProbe() {
+    if (!_foreground || _probeTimer != null || _probeInFlight) {
+      return;
+    }
+    _probeTimer = Timer(_probeDelay, () {
+      _probeTimer = null;
+      unawaited(_probeAndRecover());
+    });
+  }
+
+  void _cancelProbe() {
+    _probeTimer?.cancel();
+    _probeTimer = null;
+  }
+
+  Future<void> _probeAndRecover() async {
+    if (_probeInFlight ||
+        state.status != AuthStatus.localOnly ||
+        !_foreground) {
+      return;
+    }
+    final epoch = _epoch;
+    _probeInFlight = true;
+    try {
+      if (!await _probeHealth()) {
+        _probeDelay = _probeInterval;
+        return;
+      }
+      if (epoch != _epoch ||
+          !_foreground ||
+          state.status != AuthStatus.localOnly) {
+        return;
+      }
+      SessionRecord record;
+      try {
+        record = await _store.read();
+      } on SessionStorageException {
+        return;
+      }
+      if (epoch != _epoch ||
+          !_foreground ||
+          state.status != AuthStatus.localOnly) {
+        return;
+      }
+      final refreshToken = record.refreshToken;
+      if (record.rotationPending || refreshToken == null) {
+        _discardSession(notice: '请重新登录', preserveLocalDrafts: true);
+        return;
+      }
+      if (!_foreground) {
+        return;
+      }
+      try {
+        await _rotateRefreshToken(refreshToken, epoch);
+      } on ApiException catch (error) {
+        if (epoch != _epoch) {
+          return;
+        }
+        if (error.isNetwork) {
+          if (error.isDefinitelyNotSent) {
+            try {
+              await _store.clearRotationPending();
+            } on SessionStorageException {
+              // 保持保守，不重发未知结果。
+            }
+            _probeDelay = _probeInterval;
+          }
+          return;
+        }
+        if (error.code == ApiErrorCode.rateLimited ||
+            error.code == ApiErrorCode.serviceUnavailable) {
+          await _clearRotationPendingBestEffort(
+            refreshToken: refreshToken,
+            epoch: epoch,
+          );
+          final retryAfter = error.retryAfterSeconds;
+          _probeDelay = retryAfter == null || retryAfter <= 0
+              ? _probeInterval
+              : Duration(seconds: retryAfter);
+          return;
+        }
+        if (error.code == ApiErrorCode.invalidRefreshToken) {
+          await _endSession(notice: '登录已失效，请重新登录', epoch: epoch);
+          return;
+        }
+        _discardSession(notice: '登录状态需要重新确认，请重新登录', preserveLocalDrafts: true);
+        return;
+      } on _StaleSession {
+        return;
+      } on SessionStorageException {
+        return;
+      }
+      if (epoch != _epoch) {
+        return;
+      }
+      _probeDelay = _probeInterval;
+      _cancelProbe();
+      state = const AuthState.authenticated();
+      unawaited(loadMe());
+    } finally {
+      _probeInFlight = false;
+      if (epoch == _epoch &&
+          state.status == AuthStatus.localOnly &&
+          _foreground &&
+          _probeTimer == null) {
+        _scheduleProbe();
+      }
+    }
+  }
+
+  void _handleLifecycleResume() {
+    _foreground = true;
+    if (state.status == AuthStatus.localOnly) {
+      _probeDelay = _probeInterval;
+      _probeTimer?.cancel();
+      _probeTimer = null;
+      unawaited(_probeAndRecover());
+    }
+  }
+
+  void _handleLifecyclePause() {
+    _foreground = false;
+    _probeTimer?.cancel();
+    _probeTimer = null;
   }
 
   Future<void> _endSession({

@@ -1,14 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../drafts/draft_presentation.dart';
+import '../drafts/draft_store.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
 import 'diary_repository.dart';
 import 'diary_requests.dart';
 import 'diary_signals.dart';
+import 'offline_diary_view.dart';
 
 class DiaryEntryList extends ConsumerStatefulWidget {
   const DiaryEntryList({
@@ -16,6 +22,7 @@ class DiaryEntryList extends ConsumerStatefulWidget {
     required this.notebookId,
     required this.emptyMessage,
     required this.onOpenEntry,
+    this.onOpenDraft,
     this.date,
     this.groupByDate = false,
     this.emptyAction,
@@ -28,6 +35,7 @@ class DiaryEntryList extends ConsumerStatefulWidget {
   final String emptyMessage;
   final Widget? emptyAction;
   final ValueChanged<EntrySummary> onOpenEntry;
+  final ValueChanged<String>? onOpenDraft;
   final double bottomPadding;
 
   @override
@@ -38,10 +46,13 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
   final ScrollController _scrollController = ScrollController();
 
   List<EntrySummary> _entries = const [];
+  Map<String, PendingSyncItem?> _pendingByEntryId = const {};
+  Map<String, String> _draftIdByEntryId = const {};
   String? _nextCursor;
   bool _initialLoading = true;
   bool _refreshing = false;
   bool _loadingMore = false;
+  bool _offline = false;
   ApiException? _error;
   ApiException? _moreError;
   int _requestGeneration = 0;
@@ -82,14 +93,26 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       _requestGeneration++;
       setState(() {
         _entries = const [];
+        _pendingByEntryId = const {};
+        _draftIdByEntryId = const {};
         _nextCursor = null;
         _initialLoading = true;
         _refreshing = false;
         _loadingMore = false;
+        _offline = false;
         _error = null;
         _moreError = null;
       });
     });
+    ref.listen<DraftAccessStatus>(
+      draftSyncControllerProvider.select((session) => session.status),
+      (previous, next) {
+        if (previous == next || !mounted) {
+          return;
+        }
+        _loadFirst(showInitial: false);
+      },
+    );
 
     if (_initialLoading) {
       return const _LoadingView();
@@ -114,11 +137,12 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
             minHeight: 2,
             color: LoveDayColors.purple,
           ),
+        if (_offline) _offlineLabel(),
         if (_error != null) _errorBanner(_error!),
         Expanded(
           child: RefreshIndicator(
             color: LoveDayColors.purple,
-            onRefresh: () => _loadFirst(showInitial: false),
+            onRefresh: _refresh,
             child: ListView.builder(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -133,9 +157,20 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
                 if (date != null) {
                   return _DateHeader(index: index, date: date);
                 }
+                final entry = row.entry!;
+                final draftId = _draftIdByEntryId[entry.id];
                 return _EntryCard(
-                  entry: row.entry!,
-                  onTap: () => widget.onOpenEntry(row.entry!),
+                  entry: entry,
+                  pending: _pendingByEntryId[entry.id],
+                  isLocalNew: draftId != null,
+                  onTap: () {
+                    final openDraft = widget.onOpenDraft;
+                    if (draftId != null && openDraft != null) {
+                      openDraft(draftId);
+                      return;
+                    }
+                    widget.onOpenEntry(entry);
+                  },
                 );
               },
             ),
@@ -178,6 +213,13 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       }
     });
 
+    final session = ref.read(draftSyncControllerProvider);
+    if (!session.online) {
+      if (await _loadLocal(epoch, generation)) {
+        return;
+      }
+    }
+
     try {
       final page = await ref
           .read(personalDiaryRepositoryProvider)
@@ -193,12 +235,21 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       }
       setState(() {
         _entries = page.items;
+        _pendingByEntryId = const {};
+        _draftIdByEntryId = const {};
         _nextCursor = page.nextCursor;
         _initialLoading = false;
         _refreshing = false;
+        _offline = false;
         _error = null;
       });
     } on ApiException catch (error) {
+      if (!_isCurrent(epoch, generation)) {
+        return;
+      }
+      if (error.isNetwork && await _loadLocal(epoch, generation)) {
+        return;
+      }
       if (!_isCurrent(epoch, generation)) {
         return;
       }
@@ -212,6 +263,78 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
         }
       });
     }
+  }
+
+  Future<bool> _loadLocal(int epoch, int generation) async {
+    final store = ref.read(draftSyncControllerProvider).store;
+    if (store == null) {
+      return false;
+    }
+    try {
+      final items = await loadLocalEntryList(
+        store,
+        notebookId: widget.notebookId,
+        date: widget.date,
+      );
+      if (items.isEmpty) {
+        final hasSnapshot = await store.hasCompletedCacheScan(
+          widget.notebookId,
+        );
+        if (!hasSnapshot) {
+          return false;
+        }
+      }
+      if (!_isCurrent(epoch, generation)) {
+        return true;
+      }
+      setState(() {
+        _entries = [for (final item in items) item.entry];
+        _pendingByEntryId = {
+          for (final item in items) item.entry.id: item.pending,
+        };
+        _draftIdByEntryId = {
+          for (final item in items)
+            if (item.draftId != null) item.entry.id: item.draftId!,
+        };
+        _nextCursor = null;
+        _initialLoading = false;
+        _refreshing = false;
+        _loadingMore = false;
+        _offline = true;
+        _error = null;
+        _moreError = null;
+      });
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _refresh() async {
+    await _loadFirst(showInitial: false);
+    if (!mounted) {
+      return;
+    }
+    final session = ref.read(draftSyncControllerProvider);
+    if (session.online) {
+      unawaited(
+        ref.read(draftSyncControllerProvider.notifier).refreshOfflineCache(),
+      );
+    }
+  }
+
+  Widget _offlineLabel() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Text(
+          '离线',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: LoveDayColors.mutedInk),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadMore() async {
@@ -473,15 +596,25 @@ class _DateHeader extends StatelessWidget {
 }
 
 class _EntryCard extends StatelessWidget {
-  const _EntryCard({required this.entry, required this.onTap});
+  const _EntryCard({
+    required this.entry,
+    required this.onTap,
+    this.pending,
+    this.isLocalNew = false,
+  });
 
   final EntrySummary entry;
   final VoidCallback onTap;
+  final PendingSyncItem? pending;
+  final bool isLocalNew;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final hasTitle = entry.title.isNotEmpty;
+    final statusText = isLocalNew || pending != null
+        ? draftStatusLabel(pending)
+        : null;
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 5),
       elevation: 0,
@@ -520,6 +653,19 @@ class _EntryCard extends StatelessWidget {
                       )
                     : textTheme.bodyLarge?.copyWith(height: 1.45),
               ),
+              if (statusText != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  statusText,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: draftStatusColor(
+                      pending,
+                      LoveDayColors.mutedInk,
+                      LoveDayColors.error,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

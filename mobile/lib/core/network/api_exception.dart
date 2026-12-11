@@ -25,6 +25,7 @@ class ApiException implements Exception {
     this.statusCode,
     this.retryAfterSeconds,
     this.isNetwork = false,
+    this.isDefinitelyNotSent = false,
   });
 
   const ApiException.unauthenticated()
@@ -32,11 +33,15 @@ class ApiException implements Exception {
       message = '登录已失效，请重新登录',
       statusCode = 401,
       retryAfterSeconds = null,
-      isNetwork = false;
+      isNetwork = false,
+      isDefinitelyNotSent = false;
 
   final String code;
   final String message;
   final int? statusCode;
   final int? retryAfterSeconds;
   final bool isNetwork;
+
+  /// 连接尚未建立就失败，可确认请求未发出。超时或未知结果不置此标记。
+  final bool isDefinitelyNotSent;
 }

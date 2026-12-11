@@ -5,11 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../drafts/draft_presentation.dart';
+import '../drafts/draft_store.dart';
+import '../drafts/draft_sync_controller.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
 import 'diary_repository.dart';
 import 'diary_requests.dart';
 import 'diary_signals.dart';
+import 'offline_diary_view.dart';
 
 class DiaryDetailPage extends ConsumerStatefulWidget {
   const DiaryDetailPage({super.key, required this.entryId});
@@ -22,6 +26,9 @@ class DiaryDetailPage extends ConsumerStatefulWidget {
 
 class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
   Entry? _entry;
+  PendingSyncItem? _pending;
+  bool _hasLocalDraft = false;
+  bool _offline = false;
   bool _loading = true;
   ApiException? _error;
   int _requestGeneration = 0;
@@ -60,6 +67,9 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
       _ignoreRevision = true;
       setState(() {
         _entry = null;
+        _pending = null;
+        _hasLocalDraft = false;
+        _offline = false;
         _loading = true;
         _error = null;
         _loadRetryAfterSeconds = null;
@@ -82,8 +92,20 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
       }
       _loadEntry(showLoading: _entry == null);
     });
+    ref.listen<DraftAccessStatus>(
+      draftSyncControllerProvider.select((session) => session.status),
+      (previous, next) {
+        if (previous == next || !mounted) {
+          return;
+        }
+        _loadEntry(showLoading: _entry == null);
+      },
+    );
 
     final entry = _entry;
+    final online = ref.watch(
+      draftSyncControllerProvider.select((session) => session.online),
+    );
     if (_loading && entry == null) {
       return Scaffold(
         backgroundColor: LoveDayColors.warmWhite,
@@ -116,7 +138,7 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
               onPressed: _deleting ? null : _editEntry,
               icon: const Icon(Icons.edit_outlined),
             ),
-          if (entry.isAuthor)
+          if (entry.isAuthor && online && !_offline)
             IconButton(
               tooltip: '删除',
               onPressed: _deleting ? null : _confirmDelete,
@@ -139,14 +161,39 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        formatChineseDate(entry.recordDate),
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              formatChineseDate(entry.recordDate),
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                        if (_offline)
+                          Text(
+                            '离线',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: LoveDayColors.mutedInk),
+                          ),
+                      ],
                     ),
+                    if (_hasLocalDraft) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        draftStatusLabel(_pending),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: draftStatusColor(
+                            _pending,
+                            LoveDayColors.mutedInk,
+                            LoveDayColors.error,
+                          ),
+                        ),
+                      ),
+                    ],
                     if (entry.title.isNotEmpty) ...[
                       const SizedBox(height: 20),
                       SelectableText(
@@ -262,6 +309,11 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
       }
     });
 
+    final session = ref.read(draftSyncControllerProvider);
+    if (!session.online && await _loadLocalEntry(epoch, generation)) {
+      return;
+    }
+
     try {
       final entry = await ref
           .read(personalDiaryRepositoryProvider)
@@ -271,6 +323,9 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
       }
       setState(() {
         _entry = entry;
+        _pending = null;
+        _hasLocalDraft = false;
+        _offline = false;
         _loading = false;
         _error = null;
         _actionError = null;
@@ -279,6 +334,12 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
         _actionBlockedUntil = null;
       });
     } on ApiException catch (error) {
+      if (!_isCurrent(epoch, generation)) {
+        return;
+      }
+      if (error.isNetwork && await _loadLocalEntry(epoch, generation)) {
+        return;
+      }
       if (!_isCurrent(epoch, generation)) {
         return;
       }
@@ -303,6 +364,36 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
     }
   }
 
+  Future<bool> _loadLocalEntry(int epoch, int generation) async {
+    final store = ref.read(draftSyncControllerProvider).store;
+    if (store == null) {
+      return false;
+    }
+    try {
+      final local = await loadLocalEntryDetail(store, widget.entryId);
+      if (local == null) {
+        return false;
+      }
+      if (!_isCurrent(epoch, generation)) {
+        return true;
+      }
+      setState(() {
+        _entry = local.entry;
+        _pending = local.pending;
+        _hasLocalDraft = local.hasDraft;
+        _offline = true;
+        _loading = false;
+        _error = null;
+        _actionError = null;
+        _actionRetry = null;
+        _actionBlockedUntil = null;
+      });
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   bool _isCurrent(int epoch, int generation) {
     return mounted &&
         generation == _requestGeneration &&
@@ -319,6 +410,11 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
 
   Future<void> _confirmDelete() async {
     if (_deleting || _isActionBlocked()) {
+      return;
+    }
+    if (!ref.read(draftSyncControllerProvider).online) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('联网后才能删除')));
       return;
     }
     final confirmed = await showDialog<bool>(

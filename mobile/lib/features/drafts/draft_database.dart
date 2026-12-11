@@ -78,17 +78,67 @@ class PendingSyncItems extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [DraftAccountStates, Drafts, PendingSyncItems])
+@TableIndex(
+  name: 'cached_entries_notebook_record',
+  columns: {#notebookId, #recordDate, #id},
+)
+@TableIndex(
+  name: 'cached_entries_notebook_scan',
+  columns: {#notebookId, #scanId},
+)
+class CachedEntries extends Table {
+  TextColumn get id => text()();
+  TextColumn get notebookId => text()();
+  TextColumn get recordDate => text()();
+  TextColumn get title => text()();
+  TextColumn get body => text()();
+  IntColumn get version => integer()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get isAuthor => boolean()();
+  IntColumn get scanId => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class OfflineCacheStates extends Table {
+  IntColumn get id => integer()();
+  TextColumn get notebookId => text().nullable()();
+  IntColumn get scanId => integer().withDefault(const Constant(0))();
+  DateTimeColumn get completedAt => dateTime().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DriftDatabase(
+  tables: [
+    DraftAccountStates,
+    Drafts,
+    PendingSyncItems,
+    CachedEntries,
+    OfflineCacheStates,
+  ],
+)
 class DraftDatabase extends _$DraftDatabase {
   DraftDatabase(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createTable(cachedEntries);
+        await m.createIndex(cachedEntriesNotebookRecord);
+        await m.createIndex(cachedEntriesNotebookScan);
+        await m.createTable(offlineCacheStates);
+      }
     },
   );
 }

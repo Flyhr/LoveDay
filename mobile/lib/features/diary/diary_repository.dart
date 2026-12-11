@@ -45,6 +45,10 @@ class PersonalDiaryRepository {
     return _api.listDeletedEntries(query);
   }
 
+  Future<OfflineEntryPage> listOfflineEntries(OfflineEntryQuery query) {
+    return _api.listOfflineEntries(query);
+  }
+
   Future<Entry> getEntry(String id) {
     return _api.getEntry(id);
   }

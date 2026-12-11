@@ -232,6 +232,62 @@ class DeletedEntryPage {
   final String? nextCursor;
 }
 
+class OfflineEntry {
+  const OfflineEntry({
+    required this.id,
+    required this.notebookId,
+    required this.recordDate,
+    required this.title,
+    required this.body,
+    required this.version,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.isAuthor,
+  });
+
+  factory OfflineEntry.fromJson(Map<String, Object?> json) {
+    final version = _requiredInt(json, 'version');
+    if (version < 1) {
+      throw const FormatException('Invalid entry version.');
+    }
+    return OfflineEntry(
+      id: _requiredNonEmptyString(json, 'id'),
+      notebookId: _requiredNonEmptyString(json, 'notebookId'),
+      recordDate: _requiredDate(json, 'recordDate'),
+      title: _requiredString(json, 'title'),
+      body: _requiredString(json, 'body'),
+      version: version,
+      createdAt: _requiredDateTime(json, 'createdAt'),
+      updatedAt: _requiredDateTime(json, 'updatedAt'),
+      isAuthor: _requiredBool(json, 'isAuthor'),
+    );
+  }
+
+  final String id;
+  final String notebookId;
+  final IsoDate recordDate;
+  final String title;
+  final String body;
+  final int version;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final bool isAuthor;
+}
+
+class OfflineEntryPage {
+  const OfflineEntryPage({required this.items, required this.nextCursor});
+
+  factory OfflineEntryPage.fromJson(Map<String, Object?> json) {
+    return OfflineEntryPage(
+      items: _parseList(json['items'], OfflineEntry.fromJson),
+      nextCursor: _optionalString(json, 'nextCursor'),
+    );
+  }
+
+  final List<OfflineEntry> items;
+  final String? nextCursor;
+}
+
 class Entry {
   const Entry({
     required this.notebookId,
@@ -242,6 +298,8 @@ class Entry {
     required this.title,
     required this.body,
     required this.version,
+    required this.createdAt,
+    required this.updatedAt,
   });
 
   factory Entry.fromJson(Map<String, Object?> json) {
@@ -250,9 +308,6 @@ class Entry {
     if (version < 1) {
       throw const FormatException('Invalid entry version.');
     }
-    // createdAt/updatedAt 仅校验，客户端暂不消费。
-    _requiredDateTime(json, 'createdAt');
-    _requiredDateTime(json, 'updatedAt');
     return Entry(
       notebookId: _requiredNonEmptyString(json, 'notebookId'),
       isAuthor: _requiredBool(json, 'isAuthor'),
@@ -262,6 +317,8 @@ class Entry {
       title: _requiredString(json, 'title'),
       body: _requiredString(json, 'body'),
       version: version,
+      createdAt: _requiredDateTime(json, 'createdAt'),
+      updatedAt: _requiredDateTime(json, 'updatedAt'),
     );
   }
 
@@ -273,6 +330,8 @@ class Entry {
   final String title;
   final String body;
   final int version;
+  final DateTime createdAt;
+  final DateTime updatedAt;
 }
 
 class CalendarDay {
