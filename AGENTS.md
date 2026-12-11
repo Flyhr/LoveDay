@@ -15,7 +15,7 @@
 3. `docs/devpack_R0.1_rebuilt/` 下的 7 个阅读文档。
 4. 代码中的注释与历史提交。
 
-发现冲突时必须停止实现并说明冲突点，不得自行选择“看起来更合理”的一方。
+发现冲突时必须停止实现并说明冲突点，不得自行选择“看起来更合理”的一方。有歧义或不清楚的地方要向用户提出。新功能需要突破项目约束的，要向用户申请并说明原因。
 
 ### 1.2 开工前必须阅读
 
@@ -70,33 +70,34 @@
 - 一旦发现密钥或隐私数据已进入工作区：立即停止提交，撤销/轮换凭据，通知用户；未经用户明确同意不得改写 git 历史或强推。
 - 不自动执行 `git commit`、`git push`、`git tag`、`git reset --hard`、`git clean -fd`、强制推送；除非用户当轮明确要求。
 - 提交前确认 `test/local/`、`docs/test/` 等本地材料按规则被忽略，并逐文件检查测试代码和合成夹具。
+- 提交优先分小批次提交，不要多个功能修改放在一个提交中。
 
 ---
 
 ## 2. 文档与目录约束
 
-### 2.1 文档入口只有 7 个
+### 2.1 文档入口有 7 个
 
-`docs/devpack_R0.1_rebuilt/` 下只保留以下 7 个阅读文档：
+`docs/devpack_R0.1_rebuilt/` 下保留以下 7 个阅读文档：
 
-| 文档 | 职责 |
-|---|---|
-| `README.md` | 入口、基线、文档地图、M0 待办 |
-| `PRODUCT.md` | 需求、页面流、范围边界 |
-| `ARCHITECTURE.md` | 架构、数据库、安全、媒体、部署 |
-| `API.md` | 接口、错误码、DTO 字段字典 |
-| `CLIENT.md` | Android、UI/UX、离线同步、iOS |
-| `DELIVERY.md` | 测试、里程碑、协作、发布门禁 |
-| `DECISIONS.md` | 已确认选型、版本下限、兼容性基线 |
+
+| 文档                | 职责                     |
+| ----------------- | ---------------------- |
+| `README.md`       | 入口、基线、文档地图、M0 待办       |
+| `PRODUCT.md`      | 需求、页面流、范围边界            |
+| `ARCHITECTURE.md` | 架构、数据库、安全、媒体、部署        |
+| `API.md`          | 接口、错误码、DTO 字段字典        |
+| `CLIENT.md`       | Android、UI/UX、离线同步、iOS |
+| `DELIVERY.md`     | 测试、里程碑、协作、发布门禁         |
+| `DECISIONS.md`    | 已确认选型、版本下限、兼容性基线       |
+
 
 约束：
 
-- 不得恢复 01–15 的散落文档作为入口。
-- 旧文件只保留在 `_archive/`，视为历史归档，不再维护、不再作为实现依据。
+- 旧文件只保留在 `docs/archive/`，视为历史归档，不再维护、不再作为实现依据。
 - 不新增“临时说明”“补充文档”“设计草稿”等平行文档；需要补充时写进上述 7 个文档的对应章节。
-- `docs/REVIEW_R0.1.md` 是历史评审记录，不是实施清单；只允许修链接、补状态、追加结论，不得把它改写成第二套需求文档。
-- 新增/移动文档必须同步更新 `README.md` 的文档地图和 `REVIEW_R0.1.md` 的链接；所有相对链接必须可解析。
-- `docs/` 是本地计划与评审区，不提交；仓库文档只提交根级 `README.md`（项目介绍）与 `STRUCTURE.md`（项目结构介绍）。
+- 新增/移动文档必须同步更新 `README.md` 的文档地图；所有相对链接必须可解析。
+- `docs/devpack_R0.1_rebuilt` 是本地计划与评审区，不提交；仓库文档只提交根级 `README.md`（项目介绍）与 `STRUCTURE.md`（项目结构介绍）。
 - `test/` 中可重复执行的测试代码与合成夹具可以提交。`test/local/`、真实用户数据和一次性验证材料不提交。
 - 说明性内容一律放 `docs/`，不得塞进代码注释、UI 文案或提交信息。
 
@@ -105,7 +106,6 @@
 ```text
 docs/                         文档与评审；不放运行时代码
 docs/devpack_R0.1_rebuilt/    7 个阅读文档 + 基础设施示例
-docs/devpack_R0.1_rebuilt/_archive/  旧文档归档，只读
 docs/test/                    一次性脚本、验证数据、临时输出；不入库
 contracts/                    根级跨端契约（error-codes.yaml 等）
 openapi.yaml                  根级 HTTP 机器契约
@@ -123,32 +123,34 @@ script/                       可复用仓库脚本（dev/seed/check 等）；�
 
 ## 3. 技术栈与版本约束
 
-### 3.1 已确认栈（不得随意替换）
+### 3.1 已确认栈（更换需要向用户申请并说明原因）
 
-| 层 | 选型 |
-|---|---|
-| 服务端运行时 | Node.js 24 LTS |
-| 服务端框架 | NestJS 11 + TypeScript |
-| 数据库 | PostgreSQL 16 |
-| 缓存/限流 | Redis 7 |
-| 对象存储 | S3 兼容（生产 S3，开发 S3 兼容实现，候选见 DECISIONS.md） |
-| 数据访问 | Kysely |
-| 迁移 | node-pg-migrate |
-| 校验 | zod 4 + nestjs-zod 5 |
-| 日志 | pino 10 + nestjs-pino 5 |
-| 测试 | Vitest + unplugin-swc |
-| 密码哈希 | `@node-rs/argon2`（Argon2id） |
-| 客户端 | Flutter stable + Dart |
-| 状态管理 | riverpod |
-| 本地数据库 | drift |
-| HTTP | dio |
-| 路由 | go_router |
-| 后台上传 | workmanager 0.10.10+ |
-| 媒体处理 | ffmpeg + ImageMagick |
-| 反向代理 | Caddy |
-| 编排 | Docker Compose |
-| 契约 | OpenAPI 3.1 |
-| 代码生成 | orval 8+ 或 openapi-generator 7.26+ |
+
+| 层      | 选型                                       |
+| ------ | ---------------------------------------- |
+| 服务端运行时 | Node.js 24 LTS                           |
+| 服务端框架  | NestJS 11 + TypeScript                   |
+| 数据库    | PostgreSQL 16                            |
+| 缓存/限流  | Redis 7                                  |
+| 对象存储   | S3 兼容（生产 S3，开发 S3 兼容实现，候选见 DECISIONS.md） |
+| 数据访问   | Kysely                                   |
+| 迁移     | node-pg-migrate                          |
+| 校验     | zod 4 + nestjs-zod 5                     |
+| 日志     | pino 10 + nestjs-pino 5                  |
+| 测试     | Vitest + unplugin-swc                    |
+| 密码哈希   | `@node-rs/argon2`（Argon2id）              |
+| 客户端    | Flutter stable + Dart                    |
+| 状态管理   | riverpod                                 |
+| 本地数据库  | drift                                    |
+| HTTP   | dio                                      |
+| 路由     | go\_router                               |
+| 后台上传   | workmanager 0.10.10+                     |
+| 媒体处理   | ffmpeg + ImageMagick                     |
+| 反向代理   | Caddy                                    |
+| 编排     | Docker Compose                           |
+| 契约     | OpenAPI 3.1                              |
+| 代码生成   | orval 8+ 或 openapi-generator 7.26+       |
+
 
 ### 3.2 版本与配置红线
 
@@ -174,7 +176,7 @@ script/                       可复用仓库脚本（dev/seed/check 等）；�
 
 ### 4.1 服务端
 
-- 采用模块化单体，不提前拆微服务、不引入消息队列、不引入通用事件总线。
+- 采用模块化单体，不提前拆微服务、不提前引入消息队列、不提前引入通用事件总线。
 - 模块职责清晰：认证、用户、日记、媒体、日历、任务、管理；跨模块只通过公开 service/接口调用，不直接读对方表。
 - Controller 只做协议适配：解析、鉴权入口、调用 service、映射响应；业务规则放 service。
 - Repository/数据访问集中；不在 Controller 里拼 SQL，不在 UI 里直连数据库。
@@ -253,7 +255,8 @@ script/                       可复用仓库脚本（dev/seed/check 等）；�
 ### 7.1 认证与会话
 
 - 密码用 Argon2id；参数按 `ARCHITECTURE.md` 的安全基线，不得降为 MD5/SHA/明文。
-- Access token 15 分钟；Refresh token 30 天绝对期限，轮换不延长绝对期限。
+- Access token 15 分钟；Refresh token 有效期 30 天，从最近一次成功在线会话验证（注册、密码登录初次签发或成功 refresh 轮换）的服务端时间滚动计算，轮换即延长。离线期间仍可使用本地数据；服务器确认会话过期后必须重新登录。
+- 历史规则（2026-12-11 前，已被上一行用户决策取代，仅作记录）：Refresh token 30 天绝对期限，轮换不延长绝对期限。
 - Refresh 轮换必须撤销旧 token；检测到重放时撤销整个 family。
 - JWT 必须校验 `iss`、`aud`、`kid`、过期时间；不得关闭签名校验。
 - 验证码 10 分钟有效、最多 5 次尝试；重发有冷却；错误不区分“邮箱不存在/验证码错误”。
@@ -381,17 +384,19 @@ script/                       可复用仓库脚本（dev/seed/check 等）；�
 feat：左导航顶部改为头像+昵称账号入口
 ```
 
-| 类型 | 含义 |
-|---|---|
-| `feat` | 一项新功能（feature） |
-| `fix` | 一个 bug 修复 |
-| `docs` | 仅文档更改 |
-| `style` | 风格：不影响代码含义的更改（空白、格式、缺少分号等） |
-| `refactor` | 重构：既不修正错误也不增加功能的代码更改 |
-| `perf` | 改进性能的代码改动 |
-| `test` | 添加缺失或更正现有测试 |
-| `chore` | 更改构建过程或辅助工具和库，例如文档生成 |
-| `revert` | 回滚到上一个版本 |
+
+| 类型         | 含义                         |
+| ---------- | -------------------------- |
+| `feat`     | 一项新功能（feature）             |
+| `fix`      | 一个 bug 修复                  |
+| `docs`     | 仅文档更改                      |
+| `style`    | 风格：不影响代码含义的更改（空白、格式、缺少分号等） |
+| `refactor` | 重构：既不修正错误也不增加功能的代码更改       |
+| `perf`     | 改进性能的代码改动                  |
+| `test`     | 添加缺失或更正现有测试                |
+| `chore`    | 更改构建过程或辅助工具和库，例如文档生成       |
+| `revert`   | 回滚到上一个版本                   |
+
 
 补充：
 
@@ -552,7 +557,7 @@ feat：左导航顶部改为头像+昵称账号入口
 
 - `git push`、强制推送、改写历史、删除分支/标签。
 - `git reset --hard`、`git clean -fd`、批量删除未确认文件。
-- 删除 `_archive/`、`REVIEW_R0.1.md`、迁移历史、生产数据。
+- 删除 `archive/`、`REVIEW_R0.1.md`、迁移历史、生产数据。
 - 运行数据库 DROP/TRUNCATE/无备份迁移。
 - 安装全局依赖、修改系统配置、写入仓库外路径。
 - 提交密钥、真实用户数据、测试媒体、构建产物。
@@ -578,16 +583,18 @@ feat：左导航顶部改为头像+昵称账号入口
 
 ## 17. 快速索引
 
-| 想知道 | 去看 |
-|---|---|
-| 产品做什么/不做什么 | `docs/devpack_R0.1_rebuilt/PRODUCT.md` |
-| 架构、数据、安全、媒体、部署 | `docs/devpack_R0.1_rebuilt/ARCHITECTURE.md` |
-| 接口、错误码、字段 | `docs/devpack_R0.1_rebuilt/API.md` + `openapi.yaml` + `contracts/error-codes.yaml` |
-| Android/UI/离线/iOS | `docs/devpack_R0.1_rebuilt/CLIENT.md` |
-| 测试/里程碑/发布 | `docs/devpack_R0.1_rebuilt/DELIVERY.md` |
-| 技术选型/版本 | `docs/devpack_R0.1_rebuilt/DECISIONS.md` |
-| 历史评审 | `docs/REVIEW_R0.1.md` |
-| 旧文档 | `docs/devpack_R0.1_rebuilt/_archive/`（只读） |
+
+| 想知道               | 去看                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| 产品做什么/不做什么        | `docs/devpack_R0.1_rebuilt/PRODUCT.md`                                             |
+| 架构、数据、安全、媒体、部署    | `docs/devpack_R0.1_rebuilt/ARCHITECTURE.md`                                        |
+| 接口、错误码、字段         | `docs/devpack_R0.1_rebuilt/API.md` + `openapi.yaml` + `contracts/error-codes.yaml` |
+| Android/UI/离线/iOS | `docs/devpack_R0.1_rebuilt/CLIENT.md`                                              |
+| 测试/里程碑/发布         | `docs/devpack_R0.1_rebuilt/DELIVERY.md`                                            |
+| 技术选型/版本           | `docs/devpack_R0.1_rebuilt/DECISIONS.md`                                           |
+| 历史评审              | `docs/REVIEW_R0.1.md`                                                              |
+| 旧文档               | `docs/devpack_R0.1_rebuilt/archive/`（只读）                                           |
+
 
 ---
 
