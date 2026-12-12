@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/online_action.dart';
@@ -95,6 +96,15 @@ class _AccountPageState extends ConsumerState<AccountPage> {
             style: Theme.of(context).textTheme.bodyLarge
                 ?.copyWith(color: LoveDayColors.mutedInk),
           ),
+          const SizedBox(height: 16),
+          const Divider(),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.favorite_outline),
+            title: const Text('情侣关系'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openNotebooks,
+          ),
           if (auth.userError != null && !auth.userNetworkError) ...[
             const SizedBox(height: 16),
             Semantics(
@@ -157,6 +167,13 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         child: const CircularProgressIndicator(color: LoveDayColors.purple),
       ),
     );
+  }
+
+  void _openNotebooks() {
+    if (!requireOnlineAction(context, ref)) {
+      return;
+    }
+    context.push('/notebooks');
   }
 
   Future<void> _retryProfile() async {

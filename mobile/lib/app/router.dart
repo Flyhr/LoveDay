@@ -7,15 +7,19 @@ import 'package:material_ui/material_ui.dart'
 import '../features/account/account_page.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/auth/auth_page.dart';
+import '../features/couple/couple_entry_detail_page.dart';
+import '../features/couple/couple_notebook_page.dart';
 import '../features/diary/diary_calendar_page.dart';
 import '../features/diary/diary_detail_page.dart';
 import '../features/diary/diary_editor_page.dart';
 import '../features/diary/diary_format.dart';
+import '../features/diary/diary_models.dart';
 import '../features/diary/diary_page.dart';
 import '../features/diary/deleted_entries_page.dart';
 import '../features/drafts/draft_editor_page.dart';
 import '../features/drafts/draft_list_page.dart';
 import '../features/drafts/draft_sync_controller.dart';
+import '../features/notebooks/notebooks_page.dart';
 import 'home_page.dart';
 
 /// 纯路由决策，便于覆盖冷启动、401 重登与本地模式的状态序列。
@@ -37,6 +41,8 @@ String? resolveRouteRedirect({
     }
     if (location == '/home' ||
         location == '/settings' ||
+        location == '/notebooks' ||
+        location.startsWith('/couple/') ||
         location == '/diary' ||
         location.startsWith('/diary/') ||
         isDraftsRoute) {
@@ -104,6 +110,25 @@ final routerProvider = Provider<GoRouter>((ref) {
             const AccountPage(navigation: MainNavigation(selectedIndex: 1)),
       ),
       GoRoute(path: '/diary', builder: (context, state) => const DiaryPage()),
+      GoRoute(
+        path: '/notebooks',
+        builder: (context, state) => const NotebooksPage(),
+      ),
+      GoRoute(
+        path: '/couple/:id/entries/:entryId',
+        builder: (context, state) => CoupleEntryDetailPage(
+          notebookId: state.pathParameters['id']!,
+          entryId: state.pathParameters['entryId']!,
+          notebook: state.extra is Notebook ? state.extra as Notebook : null,
+        ),
+      ),
+      GoRoute(
+        path: '/couple/:id',
+        builder: (context, state) => CoupleNotebookPage(
+          notebookId: state.pathParameters['id']!,
+          notebook: state.extra is Notebook ? state.extra as Notebook : null,
+        ),
+      ),
       GoRoute(
         path: '/diary/new',
         builder: (context, state) => DiaryEditorPage(

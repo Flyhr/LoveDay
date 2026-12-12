@@ -25,6 +25,16 @@ class HomePage extends ConsumerWidget {
               onTap: () => context.push('/diary'),
             ),
             ListTile(
+              leading: const Icon(Icons.auto_stories_outlined),
+              title: const Text('日记本'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                if (requireOnlineAction(context, ref)) {
+                  context.push('/notebooks');
+                }
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: const Text('写日记'),
               trailing: const Icon(Icons.chevron_right),
