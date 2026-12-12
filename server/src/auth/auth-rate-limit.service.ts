@@ -72,6 +72,15 @@ const NOTEBOOKS_WINDOW_SECONDS = 60;
 const ENTRIES_WINDOW_SECONDS = 60;
 const COUPLE_WINDOW_SECONDS = 60;
 const MEDIA_INIT_WINDOW_SECONDS = 60;
+const MEDIA_OPERATION_WINDOW_SECONDS = 60;
+
+type MediaOperation = 'get' | 'complete' | 'delete';
+
+const MEDIA_OPERATION_LIMITS: Record<MediaOperation, number> = {
+  get: 120,
+  complete: 60,
+  delete: 60,
+};
 
 @Injectable()
 export class AuthRateLimitService {
@@ -224,6 +233,35 @@ export class AuthRateLimitService {
         },
       ],
       MEDIA_INIT_WINDOW_SECONDS,
+    );
+  }
+
+  async consumeMediaGet(userId: string): Promise<void> {
+    await this.consumeMediaOperation('get', userId);
+  }
+
+  async consumeMediaComplete(userId: string): Promise<void> {
+    await this.consumeMediaOperation('complete', userId);
+  }
+
+  async consumeMediaDelete(userId: string): Promise<void> {
+    await this.consumeMediaOperation('delete', userId);
+  }
+
+  private consumeMediaOperation(
+    operation: MediaOperation,
+    userId: string,
+  ): Promise<void> {
+    const key = this.readRateLimitKey();
+    const userKey = hmac(key, `media-${operation}-user:${userId}`);
+    return this.consume(
+      [
+        {
+          key: `auth:media:${operation}:user:${userKey}`,
+          limit: MEDIA_OPERATION_LIMITS[operation],
+        },
+      ],
+      MEDIA_OPERATION_WINDOW_SECONDS,
     );
   }
 
