@@ -71,6 +71,7 @@ const ME_WINDOW_SECONDS = 60;
 const NOTEBOOKS_WINDOW_SECONDS = 60;
 const ENTRIES_WINDOW_SECONDS = 60;
 const COUPLE_WINDOW_SECONDS = 60;
+const MEDIA_INIT_WINDOW_SECONDS = 60;
 
 @Injectable()
 export class AuthRateLimitService {
@@ -210,6 +211,19 @@ export class AuthRateLimitService {
         },
       ],
       COUPLE_WINDOW_SECONDS,
+    );
+  }
+
+  async consumeMediaInit(userId: string): Promise<void> {
+    const key = this.readRateLimitKey();
+    await this.consume(
+      [
+        {
+          key: `auth:media:init:user:${hmac(key, `media-init-user:${userId}`)}`,
+          limit: 60,
+        },
+      ],
+      MEDIA_INIT_WINDOW_SECONDS,
     );
   }
 
