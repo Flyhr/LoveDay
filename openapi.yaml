@@ -861,7 +861,9 @@ paths:
     post:
       operationId: archiveNotebook
       summary: 任一成员可按版本解绑，原情侣日记本对保留成员只读。重复解绑返回当前归档状态。
-      description: version 与当前值一致才归档并递增；已归档且 version 仍一致时返回当前状态，不产生额外副作用。同键同请求重放原结果。
+      description: |
+        version 与当前值一致才归档并递增；已归档且 version 仍一致时返回当前状态，不产生额外副作用。同键同请求重放原结果。
+        只处理成员恰为两人的 COUPLE 本；个人本、非成员和未知资源统一 404。事务内取得幂等 advisory lock 后按 UUID 升序锁两名用户，再锁目标本并重新检查成员、状态和版本；版本不一致返回 409 VERSION_CONFLICT，首次归档 version+1 并保留成员，不改变个人本。归档重放仍检查成员可访问；成功快照使用独立域派生的 AES-256-GCM 子密钥加密，30 天内可重放。
       security:
       - bearerAuth: []
       responses:
@@ -939,6 +941,11 @@ paths:
     post:
       operationId: createCoupleInvitation
       summary: 生成一次性邀请凭证，可作为邀请码或放入邀请链接。
+      description: |
+        邀请码为 32 字节密码学随机值的 base64url，服务端只保存由现有服务端密钥经独立域派生的 HMAC-SHA256 哈希。
+        expiresAt 由数据库时钟固定为创建后 24 小时，创建后不延长；新邀请须使用新 Idempotency-Key，同一发起人的不同键可各自生成有效邀请。
+        同键同请求重放原 201 状态与加密响应快照，即使邀请已到期也返回原邀请码和原 expiresAt；成功结果保留 30 天。
+        日志不记录邀请码、哈希、幂等键或凭证。
       security:
       - bearerAuth: []
       responses:
@@ -997,6 +1004,10 @@ paths:
     post:
       operationId: acceptCoupleInvitation
       summary: 接受邀请时校验双方均无活跃情侣本，然后原子消费邀请并创建新本。任一方已有活跃本时返回 409 ACTIVE_COUPLE_NOTEBOOK_EXISTS，邀请保持未消费，响应不透露哪一方已有绑定。
+      description: |
+        inviteCode 只按 HMAC 哈希查找；不存在、已消费、自邀、账号不可用或按数据库时钟已到期（等于截止时间也过期）统一返回 404。
+        有效邀请在 READ COMMITTED 单事务内取得幂等 advisory lock 后，按 UUID 升序锁定发起人与当前用户两行，再锁邀请行并以锁后的 clock_timestamp() 复核，然后检查双方账号可用和活跃 COUPLE 成员本。
+        任一方已有活跃本时返回 409 ACTIVE_COUPLE_NOTEBOOK_EXISTS，邀请不写消费时间；通过后原子提交 consumed_at、新 COUPLE 本和两条成员。同键同请求重放原 201 加密快照，30 天内有效，且不改变个人本。
       security:
       - bearerAuth: []
       responses:
@@ -2996,9 +3007,11 @@ components:
           minLength: 16
           maxLength: 128
           pattern: ^[A-Za-z0-9_-]+$
+          description: 32 字节密码学随机 base64url；数据库只保存服务端 HMAC 哈希。
         expiresAt:
           type: string
           format: date-time
+          description: 数据库时钟生成的创建后固定 24 小时 UTC 截止时间，不因重放或接受延长。
       required:
       - inviteCode
       - expiresAt
@@ -3011,6 +3024,7 @@ components:
           minLength: 16
           maxLength: 128
           pattern: ^[A-Za-z0-9_-]+$
+          description: 一次性邀请码；不存在、过期、已消费或自邀统一返回 404。
       required:
       - inviteCode
       additionalProperties: false

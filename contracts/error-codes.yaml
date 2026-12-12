@@ -86,7 +86,7 @@ codes:
     userAction: 重新提交编辑获取新的 413 和确认令牌
   ACTIVE_COUPLE_NOTEBOOK_EXISTS:
     httpStatus: 409
-    meaning: 接受邀请时至少一方已有活跃情侣日记本
+    meaning: 接受邀请时至少一方已有活跃情侣日记本；有效邀请保持未消费
     retryable: false
     userAction: 待已有活跃关系解绑后再接受有效邀请
   FILE_TOO_LARGE:
