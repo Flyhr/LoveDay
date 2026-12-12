@@ -69,6 +69,8 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
   int _retryAfterGeneration = 0;
   int? _moreRetryAfterSeconds;
   int _moreRetryAfterGeneration = 0;
+  DateTime? _retryBlockedUntil;
+  Timer? _revisionRefreshTimer;
 
   @override
   void initState() {
@@ -82,7 +84,17 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
   }
 
   @override
+  void didUpdateWidget(DiaryEntryList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.notebookId != oldWidget.notebookId ||
+        widget.date != oldWidget.date) {
+      _cancelRevisionRefresh();
+    }
+  }
+
+  @override
   void dispose() {
+    _cancelRevisionRefresh();
     _scrollController.dispose();
     super.dispose();
   }
@@ -93,12 +105,17 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       if (previous == next || !mounted) {
         return;
       }
+      if (_retryBlocked) {
+        _scheduleRevisionRefresh();
+        return;
+      }
       _loadFirst(showInitial: false);
     });
     ref.listen<int>(diarySessionEpochProvider, (previous, next) {
       if (previous == next || !mounted) {
         return;
       }
+      _cancelRevisionRefresh();
       _requestGeneration++;
       setState(() {
         _entries = const [];
@@ -111,6 +128,9 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
         _offline = false;
         _error = null;
         _moreError = null;
+        _retryAfterSeconds = null;
+        _moreRetryAfterSeconds = null;
+        _retryBlockedUntil = null;
       });
     });
     ref.listen<DraftAccessStatus>(
@@ -207,6 +227,9 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
   }
 
   Future<void> _loadFirst({required bool showInitial}) async {
+    if (_retryBlocked) {
+      return;
+    }
     final epoch = ref.read(diarySessionEpochProvider);
     final generation = ++_requestGeneration;
     setState(() {
@@ -215,6 +238,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       _loadingMore = false;
       _retryAfterSeconds = null;
       _moreRetryAfterSeconds = null;
+      _retryBlockedUntil = null;
       if (showInitial || _entries.isEmpty) {
         _initialLoading = true;
         _nextCursor = null;
@@ -283,12 +307,16 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       if (error.isNetwork && widget.onlineOnly && mounted) {
         showActionToast(context, networkUnavailableMessage);
       }
+      final retryAfterSeconds = error.retryAfterSeconds;
       setState(() {
         _initialLoading = false;
         _refreshing = false;
         _error = error;
-        _retryAfterSeconds = error.retryAfterSeconds;
-        if (error.retryAfterSeconds != null) {
+        _retryAfterSeconds = retryAfterSeconds;
+        _retryBlockedUntil = widget.onlineOnly && retryAfterSeconds != null
+            ? DateTime.now().add(Duration(seconds: retryAfterSeconds))
+            : null;
+        if (retryAfterSeconds != null) {
           _retryAfterGeneration++;
         }
       });
@@ -385,7 +413,8 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
         _refreshing ||
         _loadingMore ||
         _error != null ||
-        _moreError != null) {
+        _moreError != null ||
+        _retryBlocked) {
       return;
     }
     if (widget.onlineOnly &&
@@ -398,6 +427,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       _loadingMore = true;
       _moreError = null;
       _moreRetryAfterSeconds = null;
+      _retryBlockedUntil = null;
     });
 
     try {
@@ -438,15 +468,58 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
         await _loadFirst(showInitial: false);
         return;
       }
+      final retryAfterSeconds = error.retryAfterSeconds;
       setState(() {
         _loadingMore = false;
         _moreError = error;
-        _moreRetryAfterSeconds = error.retryAfterSeconds;
-        if (error.retryAfterSeconds != null) {
+        _moreRetryAfterSeconds = retryAfterSeconds;
+        _retryBlockedUntil = widget.onlineOnly && retryAfterSeconds != null
+            ? DateTime.now().add(Duration(seconds: retryAfterSeconds))
+            : null;
+        if (retryAfterSeconds != null) {
           _moreRetryAfterGeneration++;
         }
       });
     }
+  }
+
+  bool get _retryBlocked {
+    final blockedUntil = _retryBlockedUntil;
+    return widget.onlineOnly &&
+        blockedUntil != null &&
+        DateTime.now().isBefore(blockedUntil);
+  }
+
+  void _scheduleRevisionRefresh() {
+    if (_revisionRefreshTimer != null) {
+      return;
+    }
+    final blockedUntil = _retryBlockedUntil;
+    if (!widget.onlineOnly || blockedUntil == null) {
+      return;
+    }
+    final epoch = ref.read(diarySessionEpochProvider);
+    final generation = _requestGeneration;
+    final remaining = blockedUntil.difference(DateTime.now());
+    _revisionRefreshTimer = Timer(
+      remaining.isNegative ? Duration.zero : remaining,
+      () {
+        _revisionRefreshTimer = null;
+        if (!_isCurrent(epoch, generation)) {
+          return;
+        }
+        if (_retryBlocked) {
+          _scheduleRevisionRefresh();
+          return;
+        }
+        _loadFirst(showInitial: false);
+      },
+    );
+  }
+
+  void _cancelRevisionRefresh() {
+    _revisionRefreshTimer?.cancel();
+    _revisionRefreshTimer = null;
   }
 
   bool _isCurrent(int epoch, int generation) {
@@ -586,7 +659,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
   }
 
   void _retryLoadMore() {
-    if (_moreError == null) {
+    if (_moreError == null || _retryBlocked) {
       return;
     }
     setState(() {
