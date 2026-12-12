@@ -65,6 +65,7 @@ x-mediaPolicy:
     recycleBin: 10737418240
   lifecycle:
     description: |
+      uploadUrlTtlSeconds 是每次签发 PUT URL 的有效期上限，链接到期时间不得晚于原预留截止时间。
       RESERVED 预留自创建起保留 reservationTtlHours 小时；满 24 小时即不能 complete（409 MEDIA_STATE_CONFLICT），也不能再绑定（404 NOT_FOUND）。
       已受理并进入 PROCESSING 的媒体不受预留截止限制。未绑定媒体自首次进入 READY 起保留 unboundReadyRetentionDays 天；
       满 7 天即不能绑定，返回 404 NOT_FOUND；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。
@@ -1777,13 +1778,17 @@ paths:
   /media:
     post:
       operationId: initMedia
-      summary: 在可写日记本预留上传人日常配额，预留自创建起最多保留 24 小时，签发 15 分钟 PUT URL。
-      description: 预留自创建起保留 24 小时；仍为 RESERVED 的预留满 24 小时即不能 complete，返回 409 MEDIA_STATE_CONFLICT，也不能再绑定，返回 404 NOT_FOUND。初始化只校验声明的 MIME 类型、容器和文件扩展名，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE；实际内容在 complete 受理后异步校验，失败时媒体转为 FAILED，不返回 415。截止时刻起预留立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。
+      summary: 在可写日记本预留上传人日常配额并签发 PUT URL。
+      description: |
+        按上传账号独立限流，每分钟 60 次，含重试。幂等记录保留 30 天，不保存签名 URL。同一账号使用相同 Idempotency-Key 提交不同请求时返回 409 IDEMPOTENCY_CONFLICT。
+        同键同请求重试时先复核日记本写权限，失去权限返回 404 NOT_FOUND。原预留已过期或媒体状态不再是 RESERVED 时返回 409 MEDIA_STATE_CONFLICT。
+        原预留仍有效且状态为 RESERVED 时返回 201，复用原媒体 ID 并重新签发 PUT URL，不延长预留、不重复扣减配额。每次签发的链接最长有效 900 秒，且不得晚于原预留截止时间到期。
+        预留自创建起保留 24 小时；仍为 RESERVED 的预留满 24 小时即不能 complete，返回 409 MEDIA_STATE_CONFLICT，也不能再绑定，返回 404 NOT_FOUND。初始化只校验声明的 MIME 类型、容器和文件扩展名，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE；实际内容在 complete 受理后异步校验，失败时媒体转为 FAILED，不返回 415。截止时刻起预留立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。
       security:
       - bearerAuth: []
       responses:
         '201':
-          description: Success
+          description: 首次预留成功或为有效的原预留重新签发上传链接
           content:
             application/json:
               schema:
@@ -1807,7 +1812,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: IDEMPOTENCY_CONFLICT
+          description: MEDIA_STATE_CONFLICT / IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
@@ -2729,8 +2734,9 @@ components:
             type: string
         expiresIn:
           type: integer
-          const: 900
-          description: PUT URL 有效期 900 秒；媒体预留自创建起保留 24 小时，满 24 小时未受理即不能 complete，返回 409 MEDIA_STATE_CONFLICT，并自截止时刻起退出日常配额；见 x-mediaPolicy.lifecycle。
+          minimum: 1
+          maximum: 900
+          description: 本次签发的 PUT URL 实际有效秒数，最长 900 秒，且不超过原预留的剩余有效时间。见 x-mediaPolicy.lifecycle。
       required:
       - id
       - status

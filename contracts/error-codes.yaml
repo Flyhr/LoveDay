@@ -11,7 +11,9 @@ version: 1
 # 未绑定 READY 媒体自首次就绪满 7 天即不能绑定，返回 404 NOT_FOUND。两者自截止时刻起立即退出
 # 上传人日常配额计算，不依赖后台任务；后台只清理未引用对象，不重复释放。已受理并处于 PROCESSING
 # 的媒体不受预留截止限制；已成功的 complete 或绑定请求按幂等键重放原结果，不受截止影响。
-# PUT URL 15 分钟；下载 URL 5 分钟；重试和缩略图变化不续期，首次绑定后停止计时。取消成功或最终处理失败
+# POST /media 按上传账号独立限流，每分钟 60 次，含重试。幂等记录保留 30 天，不保存签名 URL。
+# 同键同请求先复核写权限，失去权限返回 404 NOT_FOUND。有效 RESERVED 预留复用原媒体 ID，重新签发 PUT URL，返回 201，不延长预留、不重复扣减配额。
+# PUT URL 最长有效 900 秒且不得晚于原预留截止时间到期；下载 URL 5 分钟；重试和缩略图变化不续期，首次绑定后停止计时。取消成功或最终处理失败
 # 立即且仅一次释放日常配额；处理中的暂时失败、独立缩略图失败和整篇日记 30 天墓碑不触发该立即释放。
 # 注册按挑战与 Idempotency-Key 绑定独立重放记录；只保存服务端密钥保护的请求摘要、会话关联、到期与认证加密响应，不把令牌写入 idempotency_keys.response_body。
 codes:
@@ -77,7 +79,7 @@ codes:
     userAction: 先解除引用（墓碑期需等待 purge）
   MEDIA_STATE_CONFLICT:
     httpStatus: 409
-    meaning: 当前上传状态不允许该操作；含仍为 RESERVED 的预留自创建满 24 小时后的 complete。已受理并处于 PROCESSING 的媒体不受预留截止限制；已成功的同键同请求重放原结果
+    meaning: 当前上传状态不允许该操作。上传初始化同键同请求重试时，原预留已过期或媒体状态不再是 RESERVED。仍为 RESERVED 的预留自创建满 24 小时后也不能 complete。已受理的 PROCESSING 媒体不受预留截止限制，已成功的 complete 同键同请求重放原结果
     retryable: false
     userAction: 重新初始化上传
   IDEMPOTENCY_CONFLICT:
@@ -364,6 +366,7 @@ endpoints:
   - VALIDATION_ERROR
   - UNSUPPORTED_MEDIA_TYPE
   - UNAUTHENTICATED
+  - MEDIA_STATE_CONFLICT
   - IDEMPOTENCY_CONFLICT
   - FILE_TOO_LARGE
   - QUOTA_EXCEEDED
