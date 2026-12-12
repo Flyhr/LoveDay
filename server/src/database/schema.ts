@@ -29,6 +29,15 @@ export interface NotebookMembersTable {
   joined_at: Date;
 }
 
+export interface CoupleInvitationsTable {
+  id: string;
+  inviter_user_id: string;
+  code_hash: string;
+  expires_at: Date;
+  consumed_at: Date | null;
+  created_at: Date;
+}
+
 export interface UsersTable {
   id: string;
   email_normalized: string;
@@ -124,6 +133,7 @@ export interface Database {
   sessions: SessionsTable;
   notebooks: NotebooksTable;
   notebook_members: NotebookMembersTable;
+  couple_invitations: CoupleInvitationsTable;
   entries: EntriesTable;
   idempotency_keys: IdempotencyKeysTable;
   registration_idempotency: RegistrationIdempotencyTable;

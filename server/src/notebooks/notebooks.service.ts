@@ -1,29 +1,27 @@
 import { Injectable } from '@nestjs/common';
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
-import { Selectable, sql } from 'kysely';
+import { sql } from 'kysely';
+import { PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
 import { AuthRateLimitService } from '../auth/auth-rate-limit.service';
 import { AuthService } from '../auth/auth.service';
-import { invalidCursor } from '../common/api-error';
+import {
+  invalidCursor,
+  notFound,
+  versionConflict,
+} from '../common/api-error';
 import { rethrowDependencyError } from '../common/database-error';
 import { readBase64Key } from '../common/keys';
+import { lockUsersInIdOrder } from '../common/user-locks';
+import { CoupleIdempotencyService } from '../couple/couple-idempotency.service';
 import { DatabaseService } from '../database/database.service';
-import type { NotebooksTable } from '../database/schema';
-import {
-  ListNotebooksQueryDto,
-  Notebook,
-  NotebookPage,
-} from './notebooks.dto';
+import { ListNotebooksQueryDto, Notebook, NotebookPage } from './notebooks.dto';
+import { NotebookRow, toNotebook } from './notebooks.mapper';
 
 const CURSOR_VERSION = 1;
 const CURSOR_SCOPE = 'notebooks';
 const CURSOR_KEY_ENV = 'ACCESS_TOKEN_KEY_BASE64';
 const CURSOR_KEY_INFO = 'loveday-notebook-cursor:v1';
-
-type NotebookRow = Pick<
-  Selectable<NotebooksTable>,
-  'id' | 'kind' | 'version' | 'created_at' | 'archived_at'
->;
 
 const cursorPayloadSchema = z
   .object({
@@ -44,7 +42,11 @@ export class NotebooksService {
     private readonly database: DatabaseService,
     private readonly auth: AuthService,
     private readonly rateLimit: AuthRateLimitService,
-  ) {}
+    private readonly idempotency: CoupleIdempotencyService,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(NotebooksService.name);
+  }
 
   async list(
     authorization: string | undefined,
@@ -73,6 +75,136 @@ export class NotebooksService {
     } catch (error) {
       rethrowDependencyError(error);
     }
+  }
+
+  async archive(
+    authorization: string | undefined,
+    notebookId: string,
+    version: number,
+    idempotencyKey: string,
+  ): Promise<Notebook> {
+    return this.run(async () => {
+      const identity = await this.auth.authenticate(authorization);
+      await this.rateLimit.consumeCouple(identity.userId);
+      const requestHash = this.idempotency.requestHash(
+        'archive-couple-notebook',
+        notebookId,
+        version,
+        [],
+      );
+
+      const result = await this.database.db.transaction().execute(
+        async (transaction) => {
+          const members = await transaction
+            .selectFrom('notebook_members')
+            .innerJoin(
+              'notebooks',
+              'notebooks.id',
+              'notebook_members.notebook_id',
+            )
+            .select('notebook_members.user_id')
+            .where('notebook_members.notebook_id', '=', notebookId)
+            .where('notebooks.kind', '=', 'COUPLE')
+            .execute();
+          const memberIds = members.map((member) => member.user_id);
+          if (
+            memberIds.length !== 2 ||
+            !memberIds.includes(identity.userId)
+          ) {
+            throw notFound();
+          }
+
+          return this.idempotency.execute(
+            transaction,
+            {
+              userId: identity.userId,
+              key: idempotencyKey,
+              requestHash,
+            },
+            async () => {
+              await lockUsersInIdOrder(transaction, memberIds);
+
+              const notebook = await transaction
+                .selectFrom('notebooks')
+                .select([
+                  'id',
+                  'kind',
+                  'version',
+                  'created_at',
+                  'archived_at',
+                ])
+                .where('id', '=', notebookId)
+                .forUpdate()
+                .executeTakeFirst();
+              if (!notebook || notebook.kind !== 'COUPLE') {
+                throw notFound();
+              }
+
+              const currentMembers = await transaction
+                .selectFrom('notebook_members')
+                .select('user_id')
+                .where('notebook_id', '=', notebookId)
+                .execute();
+              if (
+                !sameMemberIds(
+                  currentMembers.map((member) => member.user_id),
+                  memberIds,
+                ) ||
+                !currentMembers.some(
+                  (member) => member.user_id === identity.userId,
+                )
+              ) {
+                throw notFound();
+              }
+
+              if (notebook.version !== version) {
+                throw versionConflict();
+              }
+              if (notebook.archived_at !== null) {
+                return { status: 200, body: toNotebook(notebook) };
+              }
+
+              const archived = await transaction
+                .updateTable('notebooks')
+                .set({
+                  archived_at: sql<Date>`now()`,
+                  version: sql<number>`"notebooks"."version" + 1`,
+                })
+                .where('id', '=', notebookId)
+                .where('kind', '=', 'COUPLE')
+                .where('version', '=', version)
+                .where('archived_at', 'is', null)
+                .returning([
+                  'id',
+                  'kind',
+                  'version',
+                  'created_at',
+                  'archived_at',
+                ])
+                .executeTakeFirst();
+              if (archived === undefined) {
+                throw versionConflict();
+              }
+
+              return { status: 200, body: toNotebook(archived) };
+            },
+          );
+        },
+      );
+
+      this.logger.info(
+        {
+          operation: 'archive-couple-notebook',
+          userId: identity.userId,
+          notebookId: result.value.id,
+          replayed: result.replayed,
+        },
+        result.replayed
+          ? 'couple notebook archive replayed'
+          : 'couple notebook archived',
+      );
+      return result.value;
+    });
   }
 
   private async query(
@@ -213,6 +345,14 @@ export class NotebooksService {
       ),
     );
   }
+
+  private async run<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      rethrowDependencyError(error);
+    }
+  }
 }
 
 function rankOf(row: NotebookRow): 0 | 1 | 2 {
@@ -222,13 +362,11 @@ function rankOf(row: NotebookRow): 0 | 1 | 2 {
   return row.archived_at === null ? 1 : 2;
 }
 
-function toNotebook(row: NotebookRow): Notebook {
-  return {
-    id: row.id,
-    kind: row.kind,
-    status: row.archived_at === null ? 'ACTIVE' : 'ARCHIVED',
-    version: row.version,
-    createdAt: row.created_at.toISOString(),
-    archivedAt: row.archived_at === null ? null : row.archived_at.toISOString(),
-  };
+function sameMemberIds(actual: string[], expected: string[]): boolean {
+  if (actual.length !== expected.length) {
+    return false;
+  }
+  const sortedActual = [...actual].sort();
+  const sortedExpected = [...expected].sort();
+  return sortedActual.every((id, index) => id === sortedExpected[index]);
 }

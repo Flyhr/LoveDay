@@ -17,6 +17,9 @@ import { RateLimitService } from './auth/rate-limit.service';
 import { RegistrationReplayService } from './auth/registration-replay.service';
 import { SessionService } from './auth/session.service';
 import { ApiExceptionFilter } from './common/api-exception.filter';
+import { CoupleController } from './couple/couple.controller';
+import { CoupleIdempotencyService } from './couple/couple-idempotency.service';
+import { CoupleService } from './couple/couple.service';
 import { DatabaseService } from './database/database.service';
 import { CalendarController } from './entries/calendar.controller';
 import { EntriesController } from './entries/entries.controller';
@@ -52,6 +55,7 @@ import { RedisService } from './redis/redis.service';
     AuthController,
     MeController,
     NotebooksController,
+    CoupleController,
     EntriesController,
     CalendarController,
   ],
@@ -69,6 +73,8 @@ import { RedisService } from './redis/redis.service';
     AuthRateLimitService,
     AuthService,
     NotebooksService,
+    CoupleIdempotencyService,
+    CoupleService,
     EntriesService,
     {
       provide: APP_PIPE,

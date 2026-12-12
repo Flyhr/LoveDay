@@ -12,6 +12,7 @@ export type PublicErrorCode =
   | 'ENTRY_NOT_DELETED'
   | 'PURGE_EXPIRED'
   | 'CONFIRMATION_INVALID'
+  | 'ACTIVE_COUPLE_NOTEBOOK_EXISTS'
   | 'IDEMPOTENCY_CONFLICT'
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
@@ -97,6 +98,14 @@ export function invalidCursor(): ApiError {
     'INVALID_CURSOR',
     400,
     '分页游标无效，请从第一页重新加载',
+  );
+}
+
+export function activeCoupleNotebookExists(): ApiError {
+  return new ApiError(
+    'ACTIVE_COUPLE_NOTEBOOK_EXISTS',
+    409,
+    '已有活跃情侣日记本，暂不能接受邀请',
   );
 }
 

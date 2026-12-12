@@ -43,6 +43,7 @@ const SAFE_MESSAGES: Record<PublicErrorCode, string> = {
   ENTRY_NOT_DELETED: '日记不在最近删除中',
   PURGE_EXPIRED: '日记已超过可恢复期限',
   CONFIRMATION_INVALID: '确认信息无效或已过期',
+  ACTIVE_COUPLE_NOTEBOOK_EXISTS: '已有活跃情侣日记本，暂不能接受邀请',
   IDEMPOTENCY_CONFLICT: '相同幂等键对应了不同的请求',
   RATE_LIMITED: '请求过于频繁，请稍后重试',
   INTERNAL_ERROR: '服务器内部错误，请稍后重试',

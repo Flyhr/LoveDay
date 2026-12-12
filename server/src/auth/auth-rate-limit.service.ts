@@ -70,6 +70,7 @@ const REFRESH_WINDOW_SECONDS = 60;
 const ME_WINDOW_SECONDS = 60;
 const NOTEBOOKS_WINDOW_SECONDS = 60;
 const ENTRIES_WINDOW_SECONDS = 60;
+const COUPLE_WINDOW_SECONDS = 60;
 
 @Injectable()
 export class AuthRateLimitService {
@@ -196,6 +197,19 @@ export class AuthRateLimitService {
         },
       ],
       ENTRIES_WINDOW_SECONDS,
+    );
+  }
+
+  async consumeCouple(userId: string): Promise<void> {
+    const key = this.readRateLimitKey();
+    await this.consume(
+      [
+        {
+          key: `auth:couple:user:${hmac(key, `couple-user:${userId}`)}`,
+          limit: 120,
+        },
+      ],
+      COUPLE_WINDOW_SECONDS,
     );
   }
 

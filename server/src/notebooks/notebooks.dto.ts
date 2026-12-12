@@ -26,3 +26,21 @@ export const listNotebooksQuerySchema = z.object({
 export class ListNotebooksQueryDto extends createZodDto(
   listNotebooksQuerySchema,
 ) {}
+
+export const notebookIdParamSchema = z.object({
+  id: z.uuid(),
+});
+
+export class NotebookIdParamDto extends createZodDto(
+  notebookIdParamSchema,
+) {}
+
+export const archiveNotebookQuerySchema = z
+  .object({
+    version: z.coerce.number().int().min(1),
+  })
+  .strict();
+
+export class ArchiveNotebookQueryDto extends createZodDto(
+  archiveNotebookQuerySchema,
+) {}
