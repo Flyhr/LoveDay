@@ -376,6 +376,8 @@ export class EntriesService {
           input.mediaIds,
           input.permanentDeleteMediaIds ?? [],
           input.confirmationToken ?? null,
+          // Omitted/false must keep the pre-replaceMedia digest; only true changes intent.
+          ...(input.replaceMedia === true ? ['replaceMedia:true'] : []),
         ],
       );
 
@@ -554,6 +556,7 @@ export class EntriesService {
 
   private assertTextOnlyUpdate(input: UpdateEntryDto): void {
     if (
+      input.replaceMedia === true ||
       input.mediaIds.length > 0 ||
       (input.permanentDeleteMediaIds?.length ?? 0) > 0
     ) {

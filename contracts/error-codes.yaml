@@ -61,9 +61,9 @@ codes:
     userAction: 先在原日记移除其他附件后再恢复
   MEDIA_NOT_READY:
     httpStatus: 409
-    meaning: 媒体尚未 READY，不能绑定或下载
+    meaning: 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码
     retryable: true
-    userAction: 轮询媒体状态，READY 后重试
+    userAction: 轮询媒体状态，READY 后重试；文字阶段省略 replaceMedia 或传 false
   MEDIA_IN_USE:
     httpStatus: 409
     meaning: 媒体已被日记引用，不能删除
@@ -76,7 +76,7 @@ codes:
     userAction: 重新初始化上传
   IDEMPOTENCY_CONFLICT:
     httpStatus: 409
-    meaning: 相同 Idempotency-Key 对应不同请求（含注册与首次 413 后换请求体）
+    meaning: 相同 Idempotency-Key 对应不同请求（含注册、首次 413 后换请求体及编辑 replaceMedia 意图变化）
     retryable: false
     userAction: 换新键或复用原请求
   CONFIRMATION_INVALID:

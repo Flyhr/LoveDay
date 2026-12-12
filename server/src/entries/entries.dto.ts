@@ -114,6 +114,7 @@ export const updateEntrySchema = z
     title: titleSchema,
     body: bodySchema,
     mediaIds: mediaIdsSchema,
+    replaceMedia: z.boolean().optional(),
     permanentDeleteMediaIds: mediaIdsSchema.optional(),
     confirmationToken: z.string().min(32).max(512).optional(),
     version: z.number().int().min(1),

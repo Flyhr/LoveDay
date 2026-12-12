@@ -2301,6 +2301,10 @@ components:
         title: *id008
         body: *id009
         mediaIds: *id010
+        replaceMedia:
+          type: boolean
+          default: false
+          description: 编辑专用。缺省或 false 且 mediaIds 为空数组时不改变已有附件及顺序；只有 true 才表示按 mediaIds 全量替换，空数组表示清空。当前文字阶段 mediaIds 仍须为空；媒体关联尚未开放，true（包括空数组）在写入前返回 409 MEDIA_NOT_READY，不删除附件；文字客户端可省略此字段，新建日记不使用。
         permanentDeleteMediaIds:
           type: array
           items: *id004
