@@ -831,6 +831,8 @@ class _DeletedEntryTileState extends ConsumerState<_DeletedEntryTile> {
           ? '网络不可用，恢复结果未确认，请重试'
           : error.code == ApiErrorCode.internalError
           ? '服务出现异常，恢复结果未确认，请重试'
+          : error.code == ApiErrorCode.idempotencyConflict
+          ? '恢复请求已变化，请重新尝试'
           : error.message;
       _retryAfterSeconds = error.retryAfterSeconds;
       if (error.retryAfterSeconds != null) {
