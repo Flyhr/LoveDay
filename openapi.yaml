@@ -5,6 +5,61 @@ info:
   description: R0.1 接口设计基线。存活和就绪接口已实现，业务接口待实现。
 servers:
 - url: /api/v1
+x-mediaPolicy:
+  formats:
+    IMAGE:
+      - format: JPEG
+        mimeType: image/jpeg
+      - format: PNG
+        mimeType: image/png
+      - format: WebP
+        mimeType: image/webp
+      - format: HEIC
+        mimeType: image/heic
+      - format: HEIF
+        mimeType: image/heif
+    AUDIO:
+      - format: M4A
+        mimeType: audio/mp4
+      - format: AAC
+        mimeType: audio/aac
+      - format: MP3
+        mimeType: audio/mpeg
+      - format: WAV
+        mimeType: audio/wav
+      - format: OGG
+        mimeType: audio/ogg
+    VIDEO:
+      containers:
+        - format: MP4
+          mimeType: video/mp4
+        - format: MOV
+          mimeType: video/quicktime
+        - format: WebM
+          mimeType: video/webm
+      codecs:
+        - H.264
+        - H.265
+        - VP8
+        - VP9
+    FILE:
+      - format: PDF
+        mimeType: application/pdf
+      - format: DOCX
+        mimeType: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      - format: XLSX
+        mimeType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      - format: PPTX
+        mimeType: application/vnd.openxmlformats-officedocument.presentationml.presentation
+      - format: TXT
+        mimeType: text/plain
+      - format: CSV
+        mimeType: text/csv
+  maxBytes:
+    IMAGE: 20971520
+    AUDIO: 52428800
+    VIDEO: 209715200
+    FILE: 20971520
 paths:
   /health:
     get:
@@ -2604,10 +2659,11 @@ components:
         mimeType:
           type: string
           maxLength: 100
+          description: 允许值按 kind 见 openapi 的 x-mediaPolicy.formats；服务端校验格式、容器和编码，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE，请求 schema 不设 enum，避免格式错误先被 400 拦截。
         sizeBytes:
           type: integer
           minimum: 1
-          description: 图片和普通文件上限 20971520 字节，音频 52428800，视频 209715200；超过对应类型上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
+          description: 每种 kind 的上限见 openapi 的 x-mediaPolicy.maxBytes；超过对应上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
         displayName:
           type: string
           minLength: 1
@@ -2624,15 +2680,6 @@ components:
       then:
         required:
         - displayName
-        properties:
-          mimeType:
-            enum:
-            - application/pdf
-            - application/vnd.openxmlformats-officedocument.wordprocessingml.document
-            - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-            - application/vnd.openxmlformats-officedocument.presentationml.presentation
-            - text/plain
-            - text/csv
       else:
         not:
           required:
