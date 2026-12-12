@@ -11,6 +11,7 @@ abstract final class ApiErrorCode {
   static const entryNotDeleted = 'ENTRY_NOT_DELETED';
   static const purgeExpired = 'PURGE_EXPIRED';
   static const idempotencyConflict = 'IDEMPOTENCY_CONFLICT';
+  static const activeCoupleNotebookExists = 'ACTIVE_COUPLE_NOTEBOOK_EXISTS';
   static const rateLimited = 'RATE_LIMITED';
   static const internalError = 'INTERNAL_ERROR';
   static const serviceUnavailable = 'SERVICE_UNAVAILABLE';

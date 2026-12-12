@@ -100,26 +100,35 @@ enum NotebookStatus {
 }
 
 class Notebook {
-  const Notebook({required this.id, required this.kind, required this.status});
+  const Notebook({
+    required this.id,
+    required this.kind,
+    required this.status,
+    this.version = 1,
+    this.archivedAt,
+  });
 
   factory Notebook.fromJson(Map<String, Object?> json) {
     final version = _requiredInt(json, 'version');
     if (version < 1) {
       throw const FormatException('Invalid notebook version.');
     }
-    // createdAt/archivedAt 仅校验，客户端暂不消费。
+    // createdAt 仅校验，客户端暂不消费。
     _requiredDateTime(json, 'createdAt');
-    _optionalDateTime(json, 'archivedAt');
     return Notebook(
       id: _requiredNonEmptyString(json, 'id'),
       kind: NotebookKind.fromWire(_requiredString(json, 'kind')),
       status: NotebookStatus.fromWire(_requiredString(json, 'status')),
+      version: version,
+      archivedAt: _optionalDateTime(json, 'archivedAt'),
     );
   }
 
   final String id;
   final NotebookKind kind;
   final NotebookStatus status;
+  final int version;
+  final DateTime? archivedAt;
 }
 
 class NotebookPage {
@@ -144,6 +153,8 @@ class EntrySummary {
     required this.title,
     required this.bodyPreview,
     required this.version,
+    this.notebookId = '',
+    this.isAuthor = true,
   });
 
   factory EntrySummary.fromJson(Map<String, Object?> json) {
@@ -152,14 +163,14 @@ class EntrySummary {
     if (version < 1) {
       throw const FormatException('Invalid entry version.');
     }
-    // notebookId/isAuthor/createdAt/updatedAt 仅校验，情侣本接入前客户端不消费。
-    _requiredNonEmptyString(json, 'notebookId');
-    _requiredBool(json, 'isAuthor');
+    // createdAt/updatedAt 仅校验，客户端暂不消费。
     _requiredDateTime(json, 'createdAt');
     _requiredDateTime(json, 'updatedAt');
     return EntrySummary(
       authorDisplayName: _optionalString(json, 'authorDisplayName'),
       id: _requiredNonEmptyString(json, 'id'),
+      notebookId: _requiredNonEmptyString(json, 'notebookId'),
+      isAuthor: _requiredBool(json, 'isAuthor'),
       recordDate: _requiredDate(json, 'recordDate'),
       title: _requiredString(json, 'title'),
       bodyPreview: _requiredString(json, 'bodyPreview'),
@@ -173,6 +184,8 @@ class EntrySummary {
   final String title;
   final String bodyPreview;
   final int version;
+  final String notebookId;
+  final bool isAuthor;
 }
 
 class DeletedEntrySummary extends EntrySummary {

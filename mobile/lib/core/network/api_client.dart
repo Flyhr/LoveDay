@@ -294,6 +294,8 @@ class ApiClient {
         return '日记已超过可恢复期限';
       case ApiErrorCode.idempotencyConflict:
         return '请求状态已变化，请重新获取验证码';
+      case ApiErrorCode.activeCoupleNotebookExists:
+        return '已有情侣本，请先解绑';
       case ApiErrorCode.rateLimited:
         return '请求过于频繁，${_waitSuffix(retryAfterSeconds)}';
       case ApiErrorCode.serviceUnavailable:
