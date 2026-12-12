@@ -28,6 +28,7 @@ class _AcceptInviteDialogState extends ConsumerState<AcceptInviteDialog> {
   String? _error;
   int? _retryAfterSeconds;
   int _retryAfterGeneration = 0;
+  DateTime? _retryBlockedUntil;
 
   @override
   void dispose() {
@@ -98,6 +99,11 @@ class _AcceptInviteDialogState extends ConsumerState<AcceptInviteDialog> {
     if (_submitting) {
       return;
     }
+    final retryBlockedUntil = _retryBlockedUntil;
+    if (retryBlockedUntil != null &&
+        DateTime.now().isBefore(retryBlockedUntil)) {
+      return;
+    }
     final code = _controller.text.trim();
     if (code.length < 16 ||
         code.length > 128 ||
@@ -165,11 +171,15 @@ class _AcceptInviteDialogState extends ConsumerState<AcceptInviteDialog> {
       _key = null;
       _keyCode = null;
     }
+    final retryAfterSeconds = error.retryAfterSeconds;
     setState(() {
       _submitting = false;
       _error = message;
-      _retryAfterSeconds = error.retryAfterSeconds;
-      if (error.retryAfterSeconds != null) {
+      _retryAfterSeconds = retryAfterSeconds;
+      _retryBlockedUntil = retryAfterSeconds == null
+          ? null
+          : DateTime.now().add(Duration(seconds: retryAfterSeconds));
+      if (retryAfterSeconds != null) {
         _retryAfterGeneration++;
       }
     });
