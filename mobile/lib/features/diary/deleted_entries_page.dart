@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/online_action.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
+import '../notebooks/notebook_repository.dart';
 import 'diary_format.dart';
 import 'diary_models.dart';
 import 'diary_repository.dart';
@@ -12,7 +14,10 @@ import 'diary_requests.dart';
 import 'diary_signals.dart';
 
 class DeletedEntriesPage extends ConsumerStatefulWidget {
-  const DeletedEntriesPage({super.key});
+  const DeletedEntriesPage({super.key, this.notebookId});
+
+  /// 传入时按该情侣本读取最近删除，并校验本子类型与活跃状态。
+  final String? notebookId;
 
   @override
   ConsumerState<DeletedEntriesPage> createState() => _DeletedEntriesPageState();
@@ -83,6 +88,7 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
         _retryAfterSeconds = null;
         _moreRetryAfterSeconds = null;
       });
+      _loadNotebook(notify: false);
     });
     ref.listen<int>(diaryRevisionProvider, (previous, next) {
       if (previous == next || !mounted || _notebook == null) {
@@ -207,13 +213,17 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
                 ),
               ),
               const SizedBox(height: 20),
-              RetryActionButton(
-                label: '重试',
-                primary: true,
-                retryAfterSeconds: _retryAfterSeconds,
-                retryAfterGeneration: _retryAfterGeneration,
-                onPressed: () => _loadFirst(showInitial: true),
-              ),
+              if (widget.notebookId != null &&
+                  error.code == ApiErrorCode.notFound)
+                FilledButton(onPressed: _goBack, child: const Text('返回'))
+              else
+                RetryActionButton(
+                  label: '重试',
+                  primary: true,
+                  retryAfterSeconds: _retryAfterSeconds,
+                  retryAfterGeneration: _retryAfterGeneration,
+                  onPressed: () => _loadFirst(showInitial: true),
+                ),
             ],
           ),
         ),
@@ -251,9 +261,10 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
   }
 
   Widget _notebookErrorView() {
+    final notFound = _notebookError?.code == ApiErrorCode.notFound;
     final message = _notebookUnavailable
         ? '没有可写的个人日记本'
-        : _notebookError?.message ?? '无法加载个人日记本';
+        : _notebookError?.message ?? '无法加载日记本';
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -272,18 +283,30 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
                 ),
               ),
               const SizedBox(height: 20),
-              RetryActionButton(
-                label: '重试',
-                primary: true,
-                retryAfterSeconds: _notebookRetryAfterSeconds,
-                retryAfterGeneration: _notebookRetryAfterGeneration,
-                onPressed: _loadNotebook,
-              ),
+              if (notFound)
+                FilledButton(onPressed: _goBack, child: const Text('返回'))
+              else
+                RetryActionButton(
+                  label: '重试',
+                  primary: true,
+                  retryAfterSeconds: _notebookRetryAfterSeconds,
+                  retryAfterGeneration: _notebookRetryAfterGeneration,
+                  onPressed: _loadNotebook,
+                ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  void _goBack() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      final notebookId = widget.notebookId;
+      context.go(notebookId == null ? '/notebooks' : '/couple/$notebookId');
+    }
   }
 
   Widget _buildFooter() {
@@ -350,10 +373,15 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
     _loadMore();
   }
 
-  Future<void> _loadNotebook() async {
-    if (!requireOnlineAction(context, ref)) {
+  Future<void> _loadNotebook({bool notify = true}) async {
+    if (!requireOnlineAction(context, ref, notify: notify)) {
+      if (!mounted) {
+        return;
+      }
       setState(() {
+        _notebook = null;
         _notebookLoading = false;
+        _notebookUnavailable = false;
         _notebookError = const ApiException(
           code: ApiErrorCode.network,
           message: networkUnavailableMessage,
@@ -372,6 +400,35 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
     });
 
     try {
+      final notebookId = widget.notebookId;
+      if (notebookId != null) {
+        final notebook = await ref
+            .read(notebookRepositoryProvider)
+            .findById(notebookId);
+        if (!_isNotebookCurrent(epoch, generation)) {
+          return;
+        }
+        if (notebook == null ||
+            notebook.kind != NotebookKind.couple ||
+            notebook.status != NotebookStatus.active) {
+          setState(() {
+            _notebook = null;
+            _notebookLoading = false;
+            _notebookError = const ApiException(
+              code: ApiErrorCode.notFound,
+              message: '情侣本不存在或不可恢复',
+            );
+          });
+          return;
+        }
+        setState(() {
+          _notebook = notebook;
+          _notebookLoading = false;
+        });
+        _loadFirst(showInitial: true, notify: false);
+        return;
+      }
+
       final notebook = await ref
           .read(personalDiaryRepositoryProvider)
           .findActivePersonalNotebook();
@@ -396,7 +453,7 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
       if (!_isNotebookCurrent(epoch, generation)) {
         return;
       }
-      if (mounted && error.isNetwork) {
+      if (mounted && notify && error.isNetwork) {
         showActionToast(context, networkUnavailableMessage);
       }
       setState(() {
@@ -469,7 +526,13 @@ class _DeletedEntriesPageState extends ConsumerState<DeletedEntriesPage> {
       if (mounted && notify && error.isNetwork) {
         showActionToast(context, networkUnavailableMessage);
       }
+      final notebookGone =
+          widget.notebookId != null && error.code == ApiErrorCode.notFound;
       setState(() {
+        if (notebookGone) {
+          _items = const [];
+          _nextCursor = null;
+        }
         _loading = false;
         _refreshing = false;
         _error = error;

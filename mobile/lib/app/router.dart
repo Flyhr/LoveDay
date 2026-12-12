@@ -7,13 +7,14 @@ import 'package:material_ui/material_ui.dart'
 import '../features/account/account_page.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/auth/auth_page.dart';
+import '../features/couple/couple_calendar_page.dart';
 import '../features/couple/couple_entry_detail_page.dart';
+import '../features/couple/couple_entry_editor_page.dart';
 import '../features/couple/couple_notebook_page.dart';
 import '../features/diary/diary_calendar_page.dart';
 import '../features/diary/diary_detail_page.dart';
 import '../features/diary/diary_editor_page.dart';
 import '../features/diary/diary_format.dart';
-import '../features/diary/diary_models.dart';
 import '../features/diary/diary_page.dart';
 import '../features/diary/deleted_entries_page.dart';
 import '../features/drafts/draft_editor_page.dart';
@@ -115,19 +116,40 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const NotebooksPage(),
       ),
       GoRoute(
+        path: '/couple/:id/entries/:entryId/edit',
+        builder: (context, state) => CoupleEntryEditorPage(
+          notebookId: state.pathParameters['id']!,
+          entryId: state.pathParameters['entryId']!,
+        ),
+      ),
+      GoRoute(
         path: '/couple/:id/entries/:entryId',
         builder: (context, state) => CoupleEntryDetailPage(
           notebookId: state.pathParameters['id']!,
           entryId: state.pathParameters['entryId']!,
-          notebook: state.extra is Notebook ? state.extra as Notebook : null,
         ),
       ),
       GoRoute(
-        path: '/couple/:id',
-        builder: (context, state) => CoupleNotebookPage(
+        path: '/couple/:id/calendar',
+        builder: (context, state) =>
+            CoupleCalendarPage(notebookId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/couple/:id/new',
+        builder: (context, state) => CoupleEntryEditorPage(
           notebookId: state.pathParameters['id']!,
-          notebook: state.extra is Notebook ? state.extra as Notebook : null,
+          initialDate: tryParseIsoDate(state.uri.queryParameters['date']),
         ),
+      ),
+      GoRoute(
+        path: '/couple/:id/deleted',
+        builder: (context, state) =>
+            DeletedEntriesPage(notebookId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/couple/:id',
+        builder: (context, state) =>
+            CoupleNotebookPage(notebookId: state.pathParameters['id']!),
       ),
       GoRoute(
         path: '/diary/new',

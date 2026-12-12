@@ -680,7 +680,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       if (notebook.kind == NotebookKind.personal) {
         await context.push('/diary');
       } else {
-        await context.push('/couple/${notebook.id}', extra: notebook);
+        await context.push('/couple/${notebook.id}');
       }
     } finally {
       _navigating = false;
