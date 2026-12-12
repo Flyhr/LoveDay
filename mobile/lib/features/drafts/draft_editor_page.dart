@@ -295,6 +295,18 @@ class _DraftEditorPageState extends ConsumerState<DraftEditorPage> {
           });
           return;
         }
+        final personalNotebookId = await store.readLastPersonalNotebookId();
+        if (!_isCurrent(generation, store)) {
+          return;
+        }
+        if (personalNotebookId != null &&
+            personalNotebookId != draft.notebookId) {
+          setState(() {
+            _loading = false;
+            _loadError = '草稿不存在';
+          });
+          return;
+        }
         final pending = await store.findLatestPendingItemForDraft(draft.id);
         if (!_isCurrent(generation, store)) {
           return;
