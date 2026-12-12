@@ -9,6 +9,8 @@ export type PublicErrorCode =
   | 'INVALID_CURSOR'
   | 'VERSION_CONFLICT'
   | 'MEDIA_NOT_READY'
+  | 'FILE_TOO_LARGE'
+  | 'UNSUPPORTED_MEDIA_TYPE'
   | 'ENTRY_NOT_DELETED'
   | 'PURGE_EXPIRED'
   | 'CONFIRMATION_INVALID'
@@ -79,6 +81,14 @@ export function versionConflict(): ApiError {
 
 export function mediaNotReady(): ApiError {
   return new ApiError('MEDIA_NOT_READY', 409, '附件尚未就绪，暂不能引用');
+}
+
+export function fileTooLarge(): ApiError {
+  return new ApiError('FILE_TOO_LARGE', 413, '附件过大，请压缩或更换文件');
+}
+
+export function unsupportedMediaType(): ApiError {
+  return new ApiError('UNSUPPORTED_MEDIA_TYPE', 415, '附件格式不支持，请更换文件');
 }
 
 export function entryNotDeleted(): ApiError {

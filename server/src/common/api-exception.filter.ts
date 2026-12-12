@@ -40,6 +40,8 @@ const SAFE_MESSAGES: Record<PublicErrorCode, string> = {
   INVALID_CURSOR: '分页游标无效，请从第一页重新加载',
   VERSION_CONFLICT: '版本冲突，请重新加载后再提交',
   MEDIA_NOT_READY: '附件尚未就绪，暂不能引用',
+  FILE_TOO_LARGE: '附件过大，请压缩或更换文件',
+  UNSUPPORTED_MEDIA_TYPE: '附件格式不支持，请更换文件',
   ENTRY_NOT_DELETED: '日记不在最近删除中',
   PURGE_EXPIRED: '日记已超过可恢复期限',
   CONFIRMATION_INVALID: '确认信息无效或已过期',

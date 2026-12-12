@@ -1,0 +1,38 @@
+import { createZodDto } from 'nestjs-zod';
+import { z } from 'zod';
+
+export { parseIdempotencyKey as parseMediaIdempotencyKey } from '../common/idempotency-key';
+
+const displayNameSchema = z
+  .string()
+  .refine((name) => {
+    if (
+      [...name].length > 255 ||
+      name !== name.trim() ||
+      /[\\/:\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)
+    ) {
+      return false;
+    }
+    const dot = name.lastIndexOf('.');
+    return dot > 0 && dot < name.length - 1 && /[^.\s]/u.test(name.slice(0, dot));
+  }, { message: 'invalid file name' });
+
+export const mediaInitSchema = z
+  .object({
+    notebookId: z.uuid(),
+    checksumSha256: z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/),
+    kind: z.enum(['IMAGE', 'AUDIO', 'VIDEO', 'FILE']),
+    mimeType: z.string().refine((value) => [...value].length <= 100),
+    sizeBytes: z.number().min(1).refine(Number.isInteger),
+    displayName: displayNameSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.kind === 'FILE'
+        ? value.displayName !== undefined
+        : !('displayName' in value),
+    { path: ['displayName'], message: 'displayName is required only for FILE' },
+  );
+
+export class MediaInitDto extends createZodDto(mediaInitSchema) {}
