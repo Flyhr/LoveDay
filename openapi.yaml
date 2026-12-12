@@ -1078,6 +1078,7 @@ paths:
     post:
       operationId: createEntry
       summary: 在可写日记本新增日记，正文非空或至少一个 READY 附件。同一请求复用幂等键。
+      description: 个人本仅限所有者写入；活跃情侣本双方成员均可写入；归档情侣本、非成员或未知本统一返回 404 NOT_FOUND。幂等重放前重新校验写资格与归档状态。
       security:
       - bearerAuth: []
       responses:
@@ -1141,6 +1142,7 @@ paths:
     get:
       operationId: listEntries
       summary: 列出所选日记本当前可读的未删除日记，按记录日期和 ID 倒序。
+      description: 个人本仅返回本人日记；活跃或已归档情侣本返回双方成员日记，作者昵称与 isAuthor 按请求人计算。非成员或未知本返回 404 NOT_FOUND。游标绑定当前用户与目标本。
       security:
       - bearerAuth: []
       responses:
@@ -1228,6 +1230,7 @@ paths:
     get:
       operationId: listDeletedEntries
       summary: 列出本人在可写日记本中可恢复的日记，按删除时间和 ID 倒序。
+      description: 只返回当前用户作为作者且所在个人本或活跃情侣本可写的墓碑；归档情侣本、非成员或未知本返回 404 NOT_FOUND。
       security:
       - bearerAuth: []
       responses:
@@ -1370,6 +1373,7 @@ paths:
     get:
       operationId: getEntry
       summary: 获取当前用户有权读取的未删除日记。
+      description: 个人本仅本人可读；情侣本按成员资格读取，归档后保留成员只读。非成员、非所有者或未知日记返回 404 NOT_FOUND。
       security:
       - bearerAuth: []
       responses:
@@ -1427,6 +1431,7 @@ paths:
     put:
       operationId: updateEntry
       summary: 仅作者可在可写日记本替换内容。按版本校验；移除最后一个引用时转入回收站，空间不足返回 413 和确认令牌供逐文件确认。
+      description: 活跃情侣本成员可写，但仅日记作者可编辑；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。版本冲突返回 409 VERSION_CONFLICT。
       security:
       - bearerAuth: []
       responses:
@@ -1497,6 +1502,7 @@ paths:
     delete:
       operationId: deleteEntry
       summary: 仅作者可在可写日记本按版本软删除日记。墓碑期保留附件、对象及配额，30 天后清理。
+      description: 个人本仅所有者、活跃情侣本仅成员可写；删除仍限日记作者。归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。
       security:
       - bearerAuth: []
       responses:
@@ -1558,6 +1564,7 @@ paths:
     post:
       operationId: restoreEntry
       summary: 仅作者可按版本恢复可写日记本中未到期的墓碑。
+      description: 恢复要求当前用户是作者且所在个人本或活跃情侣本可写；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。超过 purgeAfter 返回 410 PURGE_EXPIRED。
       security:
       - bearerAuth: []
       responses:
@@ -1635,6 +1642,7 @@ paths:
     get:
       operationId: getCalendar
       summary: 统计所选日记本的未删除日记，返回指定月份的非零日期。
+      description: 个人本仅统计本人日记；活跃或已归档情侣本统计双方成员日记，同日多篇按篇数计数。非成员或未知本返回 404 NOT_FOUND。
       security:
       - bearerAuth: []
       responses:
