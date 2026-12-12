@@ -60,6 +60,9 @@ x-mediaPolicy:
     AUDIO: 52428800
     VIDEO: 209715200
     FILE: 20971520
+  quotaBytes:
+    dailyStorage: 10737418240
+    recycleBin: 10737418240
 paths:
   /health:
     get:
@@ -811,7 +814,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: QUOTA_EXCEEDED
+          description: QUOTA_EXCEEDED；恢复后日常配额不得超限，上限见 x-mediaPolicy.quotaBytes.dailyStorage，恰好等于上限可用，超出才返回。
           content:
             application/json:
               schema:
@@ -1485,7 +1488,7 @@ paths:
           format: uuid
     put:
       operationId: updateEntry
-      summary: 仅作者可在可写日记本替换内容。按版本校验；移除最后一个引用时转入回收站，空间不足返回 413 和确认令牌供逐文件确认。
+      summary: 仅作者可在可写日记本替换内容。按版本校验；只有移除最后一个引用时才将附件转入上传人的 30 天回收站，空间不足返回 413 和确认令牌供逐文件确认。
       description: 活跃情侣本成员可写，但仅日记作者可编辑；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。版本冲突返回 409 VERSION_CONFLICT。
       security:
       - bearerAuth: []
@@ -1521,7 +1524,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: RECYCLE_BIN_QUOTA_EXCEEDED
+          description: RECYCLE_BIN_QUOTA_EXCEEDED；仅移除最后一个引用时转入上传人回收站，上限见 x-mediaPolicy.quotaBytes.recycleBin，恰好等于上限可用，超出才返回。
           content:
             application/json:
               schema:
@@ -1556,7 +1559,7 @@ paths:
               $ref: '#/components/schemas/EntryUpdate'
     delete:
       operationId: deleteEntry
-      summary: 仅作者可在可写日记本按版本软删除日记。墓碑期保留附件、对象及配额，30 天后清理。
+      summary: 仅作者可在可写日记本按版本软删除日记。30 天墓碑期保留附件关联、对象及日常配额，到期后清理。
       description: 个人本仅所有者、活跃情侣本仅成员可写；删除仍限日记作者。归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。
       security:
       - bearerAuth: []
@@ -1795,7 +1798,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: FILE_TOO_LARGE / QUOTA_EXCEEDED
+          description: FILE_TOO_LARGE / QUOTA_EXCEEDED；日常配额按媒体原始上传字节数计一次，上限见 x-mediaPolicy.quotaBytes.dailyStorage，恰好等于上限可用，超出才返回。
           content:
             application/json:
               schema:
@@ -1872,7 +1875,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: FILE_TOO_LARGE / QUOTA_EXCEEDED
+          description: FILE_TOO_LARGE / QUOTA_EXCEEDED；日常配额按媒体原始上传字节数计一次，上限见 x-mediaPolicy.quotaBytes.dailyStorage，恰好等于上限可用，超出才返回。
           content:
             application/json:
               schema:
@@ -2353,6 +2356,7 @@ components:
           type: integer
           minimum: 1
           maximum: 209715200
+          description: 媒体原始上传字节数；日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
         displayName: &attachmentDisplayName
           type:
           - string
@@ -2667,7 +2671,7 @@ components:
         sizeBytes:
           type: integer
           minimum: 1
-          description: 每种 kind 的上限见 openapi 的 x-mediaPolicy.maxBytes；超过对应上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
+          description: 媒体原始上传字节数，日常配额按该值计一次。每种 kind 的上限见 openapi 的 x-mediaPolicy.maxBytes；超过对应上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
         displayName:
           type: string
           minLength: 1
@@ -2736,6 +2740,7 @@ components:
           type: integer
           minimum: 1
           maximum: 209715200
+          description: 媒体原始上传字节数；日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
         displayName: *attachmentDisplayName
         status:
           type: string
@@ -2818,6 +2823,7 @@ components:
           type: integer
           minimum: 1
           maximum: 209715200
+          description: 媒体原始上传字节数；回收站容量按该值计一次。
         displayName: *attachmentDisplayName
       required:
       - mediaId
@@ -2854,6 +2860,7 @@ components:
           type: integer
           minimum: 1
           maximum: 209715200
+          description: 媒体原始上传字节数；回收站容量按该值计一次。
         displayName: *attachmentDisplayName
         width:
           type:
@@ -2883,7 +2890,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: 到期即退出回收站逻辑用量；列表不再返回，恢复返回 410，物理对象由 worker 随后清理，清理完成后恢复返回 404。
+          description: 自 removedAt 起 30 天到期；到期即退出回收站逻辑用量，列表不再返回，恢复返回 410，物理对象由 worker 随后清理，清理完成后恢复返回 404。
       required:
       - id
       - notebookId
@@ -2949,14 +2956,15 @@ components:
             limitBytes:
               type: integer
               const: 10737418240
+              description: 上传人回收站独立上限，等于 x-mediaPolicy.quotaBytes.recycleBin；恰好等于上限可用，超出才返回。
             usedBytes:
               type: integer
               minimum: 0
-              description: 只统计未到期的回收站条目；到期即从回收站逻辑用量中释放。
+              description: 只统计未到期的回收站条目，按每个媒体原始上传字节数计一次；重复引用、缩略图和处理后大小变化不重复计；到期即从回收站逻辑用量中释放。
             remainingBytes:
               type: integer
               minimum: 0
-              description: limitBytes 减 usedBytes；只针对未到期的回收站条目。
+              description: limitBytes 减 usedBytes；只针对未到期的回收站条目，转入后 usedBytes 恰好等于 limitBytes 时允许。
             confirmationToken:
               type: string
               minLength: 32

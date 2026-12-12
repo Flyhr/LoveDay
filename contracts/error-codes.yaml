@@ -96,12 +96,12 @@ codes:
     userAction: 压缩或更换文件
   QUOTA_EXCEEDED:
     httpStatus: 413
-    meaning: 账号日常存储配额不足
+    meaning: 账号日常存储配额不足；按每个媒体原始上传字节数计一次，恰好等于上限可用，超出才返回。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.dailyStorage
     retryable: false
-    userAction: 清理媒体后重试
+    userAction: 清理日常媒体（墓碑到期前仍占配额）后重试
   RECYCLE_BIN_QUOTA_EXCEEDED:
     httpStatus: 413
-    meaning: 上传人回收站剩余容量不足，附件无法从日常配额转入
+    meaning: 上传人回收站剩余容量不足，附件无法从日常配额转入；回收站为独立配额，自移入起保留 30 天，恰好等于上限可用。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.recycleBin
     retryable: false
     userAction: 逐项确认永久删除放不下的附件，或取消移除
   UNSUPPORTED_MEDIA_TYPE:
