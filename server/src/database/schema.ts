@@ -67,9 +67,17 @@ export interface MediaTable {
   id: string;
   notebook_id: string;
   uploader_user_id: string | null;
+  kind: 'IMAGE' | 'AUDIO' | 'VIDEO' | 'FILE';
+  mime_type: string;
   size_bytes: string;
+  display_name: string | null;
+  object_key: string;
+  checksum_sha256: Buffer;
+  thumb_status: 'PENDING' | 'READY' | 'FAILED' | 'NOT_APPLICABLE';
   status: 'RESERVED' | 'PROCESSING' | 'READY' | 'FAILED' | 'DELETING' | 'DELETED';
+  version: number;
   created_at: Date;
+  updated_at: Date;
   first_ready_at: Date | null;
   first_bound_at: Date | null;
 }

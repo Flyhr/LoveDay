@@ -7,6 +7,22 @@ export interface LockedUser {
   deletion_requested_at: Date | null;
 }
 
+export async function lockActiveUserForMediaUpload(
+  transaction: Transaction<Database>,
+  uploaderUserId: string,
+): Promise<void> {
+  const uploader = await transaction
+    .selectFrom('users')
+    .select('id')
+    .where('id', '=', uploaderUserId)
+    .where('deletion_requested_at', 'is', null)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+  if (!uploader) {
+    throw notFound();
+  }
+}
+
 export async function lockUsersInIdOrder(
   transaction: Transaction<Database>,
   userIds: readonly string[],
