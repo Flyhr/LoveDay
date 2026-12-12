@@ -52,6 +52,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
   String? _archiveError;
   int? _archiveRetryAfterSeconds;
   int _archiveRetryAfterGeneration = 0;
+  DateTime? _archiveRetryBlockedUntil;
   Notebook? _archiveRetryNotebook;
 
   bool _navigating = false;
@@ -89,6 +90,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       _archiveKeyVersion = null;
       _archiveError = null;
       _archiveRetryAfterSeconds = null;
+      _archiveRetryBlockedUntil = null;
       _archiveRetryNotebook = null;
       _archivingNotebookId = null;
       _navigating = false;
@@ -688,7 +690,9 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
   }
 
   Future<void> _confirmArchive(Notebook notebook) async {
-    if (_archivingNotebookId != null || !requireOnlineAction(context, ref)) {
+    if (_archivingNotebookId != null ||
+        _isArchiveRetryBlocked() ||
+        !requireOnlineAction(context, ref)) {
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -719,7 +723,9 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
   }
 
   Future<void> _performArchive(Notebook notebook) async {
-    if (_archivingNotebookId != null || !requireOnlineAction(context, ref)) {
+    if (_archivingNotebookId != null ||
+        _isArchiveRetryBlocked() ||
+        !requireOnlineAction(context, ref)) {
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -760,6 +766,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
         _archiveKeyVersion = null;
         _archiveError = null;
         _archiveRetryAfterSeconds = null;
+        _archiveRetryBlockedUntil = null;
         _archiveRetryNotebook = null;
       });
       showActionToast(context, '已解绑，情侣本已归档');
@@ -783,6 +790,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
         _archivingNotebookId = null;
         _archiveError = null;
         _archiveRetryAfterSeconds = null;
+        _archiveRetryBlockedUntil = null;
         _archiveRetryNotebook = null;
       });
       showActionToast(context, '情侣本已不可访问');
@@ -797,6 +805,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
         _archivingNotebookId = null;
         _archiveError = null;
         _archiveRetryAfterSeconds = null;
+        _archiveRetryBlockedUntil = null;
         _archiveRetryNotebook = null;
       });
       showActionToast(context, '内容已更新，请重新加载');
@@ -813,15 +822,24 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       _archiveKeyNotebookId = null;
       _archiveKeyVersion = null;
     }
+    final retryAfterSeconds = error.retryAfterSeconds;
     setState(() {
       _archivingNotebookId = null;
       _archiveError = _archiveErrorMessage(error);
-      _archiveRetryAfterSeconds = error.retryAfterSeconds;
-      if (error.retryAfterSeconds != null) {
+      _archiveRetryAfterSeconds = retryAfterSeconds;
+      _archiveRetryBlockedUntil = retryAfterSeconds == null
+          ? null
+          : DateTime.now().add(Duration(seconds: retryAfterSeconds));
+      if (retryAfterSeconds != null) {
         _archiveRetryAfterGeneration++;
       }
       _archiveRetryNotebook = _archiveShouldRetry(error) ? notebook : null;
     });
+  }
+
+  bool _isArchiveRetryBlocked() {
+    final blockedUntil = _archiveRetryBlockedUntil;
+    return blockedUntil != null && DateTime.now().isBefore(blockedUntil);
   }
 
   bool _keepIdempotencyKey(ApiException error) {
