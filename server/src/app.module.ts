@@ -26,6 +26,8 @@ import { EntriesController } from './entries/entries.controller';
 import { EntriesService } from './entries/entries.service';
 import { HealthController } from './health/health.controller';
 import { ReadinessService } from './health/readiness.service';
+import { MediaController } from './media/media.controller';
+import { MediaService } from './media/media.service';
 import { NotebooksController } from './notebooks/notebooks.controller';
 import { NotebooksService } from './notebooks/notebooks.service';
 import { RedisService } from './redis/redis.service';
@@ -58,6 +60,7 @@ import { RedisService } from './redis/redis.service';
     CoupleController,
     EntriesController,
     CalendarController,
+    MediaController,
   ],
   providers: [
     ReadinessService,
@@ -76,6 +79,7 @@ import { RedisService } from './redis/redis.service';
     CoupleIdempotencyService,
     CoupleService,
     EntriesService,
+    MediaService,
     {
       provide: APP_PIPE,
       useClass: ZodValidationPipe,
