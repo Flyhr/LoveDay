@@ -35,8 +35,10 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
   int _requestGeneration = 0;
   int? _retryAfterSeconds;
   int _retryAfterGeneration = 0;
+  DateTime? _retryBlockedUntil;
   int? _moreRetryAfterSeconds;
   int _moreRetryAfterGeneration = 0;
+  DateTime? _moreRetryBlockedUntil;
 
   CoupleInvitation? _invitation;
   CoupleIdempotencyKey? _inviteKey;
@@ -103,7 +105,9 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
         _error = null;
         _moreError = null;
         _retryAfterSeconds = null;
+        _retryBlockedUntil = null;
         _moreRetryAfterSeconds = null;
+        _moreRetryBlockedUntil = null;
         _creatingInvite = false;
       });
       _loadFirst(showInitial: true, notify: false);
@@ -473,7 +477,13 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
   Future<void> _loadFirst({
     required bool showInitial,
     bool notify = true,
+    bool ignoreRetryBlock = false,
   }) async {
+    if (!ignoreRetryBlock &&
+        (_isRetryBlocked(_retryBlockedUntil) ||
+            _isRetryBlocked(_moreRetryBlockedUntil))) {
+      return;
+    }
     final epoch = ref.read(diarySessionEpochProvider);
     final generation = ++_requestGeneration;
     setState(() {
@@ -481,7 +491,9 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       _moreError = null;
       _loadingMore = false;
       _retryAfterSeconds = null;
+      _retryBlockedUntil = null;
       _moreRetryAfterSeconds = null;
+      _moreRetryBlockedUntil = null;
       if (showInitial || _notebooks.isEmpty) {
         _loading = true;
         _nextCursor = null;
@@ -523,12 +535,16 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       if (mounted && notify && error.isNetwork) {
         showActionToast(context, networkUnavailableMessage);
       }
+      final retryAfterSeconds = error.retryAfterSeconds;
       setState(() {
         _loading = false;
         _refreshing = false;
         _error = error;
-        _retryAfterSeconds = error.retryAfterSeconds;
-        if (error.retryAfterSeconds != null) {
+        _retryAfterSeconds = retryAfterSeconds;
+        _retryBlockedUntil = retryAfterSeconds == null
+            ? null
+            : DateTime.now().add(Duration(seconds: retryAfterSeconds));
+        if (retryAfterSeconds != null) {
           _retryAfterGeneration++;
         }
       });
@@ -542,7 +558,9 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
         _refreshing ||
         _loadingMore ||
         _error != null ||
-        _moreError != null) {
+        _moreError != null ||
+        _isRetryBlocked(_retryBlockedUntil) ||
+        _isRetryBlocked(_moreRetryBlockedUntil)) {
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -554,6 +572,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       _loadingMore = true;
       _moreError = null;
       _moreRetryAfterSeconds = null;
+      _moreRetryBlockedUntil = null;
     });
 
     try {
@@ -581,14 +600,18 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('列表已变化，已重新加载')));
         }
-        await _loadFirst(showInitial: false);
+        await _loadFirst(showInitial: false, ignoreRetryBlock: true);
         return;
       }
+      final retryAfterSeconds = error.retryAfterSeconds;
       setState(() {
         _loadingMore = false;
         _moreError = error;
-        _moreRetryAfterSeconds = error.retryAfterSeconds;
-        if (error.retryAfterSeconds != null) {
+        _moreRetryAfterSeconds = retryAfterSeconds;
+        _moreRetryBlockedUntil = retryAfterSeconds == null
+            ? null
+            : DateTime.now().add(Duration(seconds: retryAfterSeconds));
+        if (retryAfterSeconds != null) {
           _moreRetryAfterGeneration++;
         }
       });
@@ -666,7 +689,7 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
       return;
     }
     showActionToast(context, '已接受邀请');
-    await _loadFirst(showInitial: false, notify: false);
+    await _loadFirst(showInitial: false, notify: false, ignoreRetryBlock: true);
     if (!mounted || epoch != ref.read(diarySessionEpochProvider)) {
       return;
     }
@@ -842,6 +865,10 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
     return blockedUntil != null && DateTime.now().isBefore(blockedUntil);
   }
 
+  bool _isRetryBlocked(DateTime? blockedUntil) {
+    return blockedUntil != null && DateTime.now().isBefore(blockedUntil);
+  }
+
   bool _keepIdempotencyKey(ApiException error) {
     return error.isNetwork ||
         error.code == ApiErrorCode.internalError ||
@@ -892,12 +919,15 @@ class _NotebooksPageState extends ConsumerState<NotebooksPage> {
   }
 
   void _retryLoadMore() {
-    if (_moreError == null) {
+    if (_moreError == null ||
+        _isRetryBlocked(_retryBlockedUntil) ||
+        _isRetryBlocked(_moreRetryBlockedUntil)) {
       return;
     }
     setState(() {
       _moreError = null;
       _moreRetryAfterSeconds = null;
+      _moreRetryBlockedUntil = null;
     });
     _loadMore(notify: true);
   }
