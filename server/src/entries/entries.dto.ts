@@ -1,5 +1,6 @@
-import { createZodDto, ZodValidationException } from 'nestjs-zod';
+import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { parseIdempotencyKey } from '../common/idempotency-key';
 
 const notebookIdSchema = z.uuid();
 const sqlDateSchema = z.iso
@@ -144,14 +145,8 @@ export class EntryVersionQueryDto extends createZodDto(
   entryVersionQuerySchema,
 ) {}
 
-const idempotencyKeySchema = z.string().min(16).max(128);
-
 export function parseEntryIdempotencyKey(value: unknown): string {
-  const result = idempotencyKeySchema.safeParse(value);
-  if (!result.success) {
-    throw new ZodValidationException(result.error);
-  }
-  return result.data;
+  return parseIdempotencyKey(value);
 }
 
 export interface EntrySummary {

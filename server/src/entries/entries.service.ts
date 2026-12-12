@@ -15,6 +15,7 @@ import {
   versionConflict,
 } from '../common/api-error';
 import { rethrowDependencyError } from '../common/database-error';
+import { lockIdempotencyKey } from '../common/idempotency-lock';
 import { readBase64Key } from '../common/keys';
 import { DatabaseService } from '../database/database.service';
 import { Database } from '../database/schema';
@@ -693,9 +694,7 @@ export class EntriesService {
     requestHash: string,
     write: () => Promise<{ status: number; body: T }>,
   ): Promise<IdempotentWriteResult<T>> {
-    await sql`select pg_advisory_xact_lock(hashtextextended(${`entry-write:v1:${userId}:${key}`}, 0))`.execute(
-      transaction,
-    );
+    await lockIdempotencyKey(transaction, userId, key);
 
     const existing = await transaction
       .selectFrom('idempotency_keys')
