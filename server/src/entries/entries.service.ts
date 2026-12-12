@@ -125,7 +125,7 @@ export class EntriesService {
           ? null
           : this.cursors.decodeEntries(query.cursor, filters);
 
-      await this.requirePersonalNotebook(identity.userId, query.notebookId);
+      await this.requireReadableNotebook(identity.userId, query.notebookId);
       const rows = await this.queryEntries(filters, query.limit, cursor);
       const hasMore = rows.length > query.limit;
       const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
@@ -151,7 +151,7 @@ export class EntriesService {
     return this.run(async () => {
       const identity = await this.authenticateAndLimit(authorization);
 
-      await this.requirePersonalNotebook(identity.userId, query.notebookId);
+      await this.requireWritableNotebook(identity.userId, query.notebookId);
       const rows = await this.queryDeletedEntries(
         identity.userId,
         query.notebookId,
@@ -247,10 +247,7 @@ export class EntriesService {
         ])
         .where('entries.id', '=', entryId)
         .where('entries.deleted_at', 'is', null)
-        .where('entries.author_user_id', '=', identity.userId)
-        .where('notebooks.kind', '=', 'PERSONAL')
-        .where('notebooks.owner_user_id', '=', identity.userId)
-        .where('notebooks.archived_at', 'is', null)
+        .where(this.readableEntryCondition(identity.userId))
         .executeTakeFirst();
 
       if (!row) {
@@ -267,13 +264,12 @@ export class EntriesService {
   ): Promise<Calendar> {
     return this.run(async () => {
       const identity = await this.authenticateAndLimit(authorization);
-      await this.requirePersonalNotebook(identity.userId, query.notebookId);
+      await this.requireReadableNotebook(identity.userId, query.notebookId);
 
       const startDate = `${query.month}-01`;
       const rows: CalendarRow[] = await this.database.db
         .selectFrom('entries')
         .innerJoin('notebooks', 'notebooks.id', 'entries.notebook_id')
-        .innerJoin('users', 'users.id', 'entries.author_user_id')
         .select([
           sql<string>`to_char("entries"."record_date", 'YYYY-MM-DD')`.as(
             'date',
@@ -281,11 +277,8 @@ export class EntriesService {
           sql<number>`count(*)::int`.as('count'),
         ])
         .where('entries.notebook_id', '=', query.notebookId)
-        .where('entries.author_user_id', '=', identity.userId)
         .where('entries.deleted_at', 'is', null)
-        .where('notebooks.kind', '=', 'PERSONAL')
-        .where('notebooks.owner_user_id', '=', identity.userId)
-        .where('notebooks.archived_at', 'is', null)
+        .where(this.readableEntryCondition(identity.userId))
         .where(sql<boolean>`"entries"."record_date" >= ${startDate}::date`)
         .where(
           sql<boolean>`"entries"."record_date" < (${startDate}::date + interval '1 month')`,
@@ -314,17 +307,19 @@ export class EntriesService {
       ]);
 
       const result = await this.database.db.transaction().execute(
-        async (transaction) => {
-          await this.requireWritableNotebook(
-            transaction,
-            identity.userId,
-            input.notebookId,
-          );
-          return this.writeIdempotently(
+        async (transaction) =>
+          this.writeIdempotently(
             transaction,
             identity.userId,
             idempotencyKey,
             requestHash,
+            async () => {
+              await this.lockWritableNotebook(
+                transaction,
+                identity.userId,
+                input.notebookId,
+              );
+            },
             async () => {
               if (input.mediaIds.length > 0) {
                 throw mediaNotReady();
@@ -353,8 +348,7 @@ export class EntriesService {
               );
               return { status: 201, body: entry };
             },
-          );
-        },
+          ),
       );
 
       this.logWrite(result.replayed, 'create', identity.userId, result.value.id);
@@ -386,13 +380,19 @@ export class EntriesService {
       );
 
       const result = await this.database.db.transaction().execute(
-        async (transaction) => {
-          await this.requireOwnedEntry(transaction, identity.userId, entryId);
-          return this.writeIdempotently(
+        async (transaction) =>
+          this.writeIdempotently(
             transaction,
             identity.userId,
             idempotencyKey,
             requestHash,
+            async () => {
+              await this.lockOwnedEntryNotebook(
+                transaction,
+                identity.userId,
+                entryId,
+              );
+            },
             async () => {
               this.assertTextOnlyUpdate(input);
               const updated = await transaction
@@ -406,7 +406,7 @@ export class EntriesService {
                 })
                 .where('id', '=', entryId)
                 .where('author_user_id', '=', identity.userId)
-                .where(this.ownedPersonalNotebookCondition(identity.userId))
+                .where(this.writableEntryCondition(identity.userId))
                 .where('deleted_at', 'is', null)
                 .where('version', '=', input.version)
                 .returning('id')
@@ -425,8 +425,7 @@ export class EntriesService {
               );
               return { status: 200, body: entry };
             },
-          );
-        },
+          ),
       );
 
       this.logWrite(result.replayed, 'update', identity.userId, entryId);
@@ -445,13 +444,19 @@ export class EntriesService {
       const requestHash = this.fingerprint('delete', entryId, version, []);
 
       const result = await this.database.db.transaction().execute(
-        async (transaction) => {
-          await this.requireOwnedEntry(transaction, identity.userId, entryId);
-          return this.writeIdempotently(
+        async (transaction) =>
+          this.writeIdempotently(
             transaction,
             identity.userId,
             idempotencyKey,
             requestHash,
+            async () => {
+              await this.lockOwnedEntryNotebook(
+                transaction,
+                identity.userId,
+                entryId,
+              );
+            },
             async () => {
               const deleted = await transaction
                 .updateTable('entries')
@@ -463,7 +468,7 @@ export class EntriesService {
                 })
                 .where('id', '=', entryId)
                 .where('author_user_id', '=', identity.userId)
-                .where(this.ownedPersonalNotebookCondition(identity.userId))
+                .where(this.writableEntryCondition(identity.userId))
                 .where('deleted_at', 'is', null)
                 .where('version', '=', version)
                 .returning('id')
@@ -477,8 +482,7 @@ export class EntriesService {
               }
               return { status: 204, body: undefined };
             },
-          );
-        },
+          ),
       );
 
       this.logWrite(result.replayed, 'delete', identity.userId, entryId);
@@ -496,13 +500,19 @@ export class EntriesService {
       const requestHash = this.fingerprint('restore', entryId, version, []);
 
       const result = await this.database.db.transaction().execute(
-        async (transaction) => {
-          await this.requireOwnedEntry(transaction, identity.userId, entryId);
-          return this.writeIdempotently(
+        async (transaction) =>
+          this.writeIdempotently(
             transaction,
             identity.userId,
             idempotencyKey,
             requestHash,
+            async () => {
+              await this.lockOwnedEntryNotebook(
+                transaction,
+                identity.userId,
+                entryId,
+              );
+            },
             async () => {
               const restored = await transaction
                 .updateTable('entries')
@@ -514,7 +524,7 @@ export class EntriesService {
                 })
                 .where('id', '=', entryId)
                 .where('author_user_id', '=', identity.userId)
-                .where(this.ownedPersonalNotebookCondition(identity.userId))
+                .where(this.writableEntryCondition(identity.userId))
                 .where('deleted_at', 'is not', null)
                 .where(sql<boolean>`"entries"."purge_after" > now()`)
                 .where('version', '=', version)
@@ -534,8 +544,7 @@ export class EntriesService {
               );
               return { status: 200, body: entry };
             },
-          );
-        },
+          ),
       );
 
       this.logWrite(result.replayed, 'restore', identity.userId, entryId);
@@ -556,6 +565,38 @@ export class EntriesService {
   }
 
   private async requireWritableNotebook(
+    userId: string,
+    notebookId: string,
+  ): Promise<void> {
+    const notebook = await this.database.db
+      .selectFrom('notebooks')
+      .select('id')
+      .where('id', '=', notebookId)
+      .where(this.writableNotebookCondition(userId))
+      .executeTakeFirst();
+
+    if (!notebook) {
+      throw notFound();
+    }
+  }
+
+  private async requireReadableNotebook(
+    userId: string,
+    notebookId: string,
+  ): Promise<void> {
+    const notebook = await this.database.db
+      .selectFrom('notebooks')
+      .select('id')
+      .where('id', '=', notebookId)
+      .where(this.readableNotebookCondition(userId))
+      .executeTakeFirst();
+
+    if (!notebook) {
+      throw notFound();
+    }
+  }
+
+  private async lockWritableNotebook(
     transaction: Transaction<Database>,
     userId: string,
     notebookId: string,
@@ -564,9 +605,8 @@ export class EntriesService {
       .selectFrom('notebooks')
       .select('id')
       .where('id', '=', notebookId)
-      .where('kind', '=', 'PERSONAL')
-      .where('owner_user_id', '=', userId)
-      .where('archived_at', 'is', null)
+      .where(this.writableNotebookCondition(userId))
+      .forUpdate()
       .executeTakeFirst();
 
     if (!notebook) {
@@ -574,35 +614,87 @@ export class EntriesService {
     }
   }
 
-  private async requireOwnedEntry(
+  private async lockOwnedEntryNotebook(
     transaction: Transaction<Database>,
     userId: string,
     entryId: string,
   ): Promise<void> {
     const entry = await transaction
       .selectFrom('entries')
-      .innerJoin('notebooks', 'notebooks.id', 'entries.notebook_id')
-      .select('entries.id')
-      .where('entries.id', '=', entryId)
-      .where('entries.author_user_id', '=', userId)
-      .where('notebooks.kind', '=', 'PERSONAL')
-      .where('notebooks.owner_user_id', '=', userId)
-      .where('notebooks.archived_at', 'is', null)
+      .select('notebook_id')
+      .where('id', '=', entryId)
+      .where('author_user_id', '=', userId)
       .executeTakeFirst();
 
     if (!entry) {
       throw notFound();
     }
+    await this.lockWritableNotebook(transaction, userId, entry.notebook_id);
   }
 
-  private ownedPersonalNotebookCondition(userId: string) {
+  private readableNotebookCondition(userId: string) {
+    return sql<boolean>`(
+      ("notebooks"."kind" = 'PERSONAL'
+        and "notebooks"."owner_user_id" = ${userId})
+      or ("notebooks"."kind" = 'COUPLE'
+        and exists (
+          select 1
+          from "notebook_members"
+          where "notebook_members"."notebook_id" = "notebooks"."id"
+            and "notebook_members"."user_id" = ${userId}
+        ))
+    )`;
+  }
+
+  private writableNotebookCondition(userId: string) {
+    return sql<boolean>`(
+      "notebooks"."archived_at" is null
+      and (
+        ("notebooks"."kind" = 'PERSONAL'
+          and "notebooks"."owner_user_id" = ${userId})
+        or ("notebooks"."kind" = 'COUPLE'
+          and exists (
+            select 1
+            from "notebook_members"
+            where "notebook_members"."notebook_id" = "notebooks"."id"
+              and "notebook_members"."user_id" = ${userId}
+          ))
+      )
+    )`;
+  }
+
+  private readableEntryCondition(userId: string) {
+    return sql<boolean>`(
+      ("notebooks"."kind" = 'PERSONAL'
+        and "notebooks"."owner_user_id" = ${userId}
+        and "entries"."author_user_id" = ${userId})
+      or ("notebooks"."kind" = 'COUPLE'
+        and exists (
+          select 1
+          from "notebook_members"
+          where "notebook_members"."notebook_id" = "notebooks"."id"
+            and "notebook_members"."user_id" = ${userId}
+        ))
+    )`;
+  }
+
+  private writableEntryCondition(userId: string) {
     return sql<boolean>`exists (
       select 1
       from "notebooks"
       where "notebooks"."id" = "entries"."notebook_id"
-        and "notebooks"."kind" = 'PERSONAL'
-        and "notebooks"."owner_user_id" = ${userId}
         and "notebooks"."archived_at" is null
+        and (
+          ("notebooks"."kind" = 'PERSONAL'
+            and "notebooks"."owner_user_id" = ${userId})
+          or ("notebooks"."kind" = 'COUPLE'
+            and exists (
+              select 1
+              from "notebook_members"
+              where "notebook_members"."notebook_id" = "notebooks"."id"
+                and "notebook_members"."user_id" = ${userId}
+            ))
+        )
     )`;
   }
 
@@ -616,7 +708,7 @@ export class EntriesService {
       .select('id')
       .where('id', '=', entryId)
       .where('author_user_id', '=', userId)
-      .where(this.ownedPersonalNotebookCondition(userId))
+      .where(this.writableEntryCondition(userId))
       .where('deleted_at', 'is', null)
       .executeTakeFirst();
 
@@ -637,7 +729,7 @@ export class EntriesService {
       .select(sql<boolean>`"entries"."purge_after" <= now()`.as('expired'))
       .where('id', '=', entryId)
       .where('author_user_id', '=', userId)
-      .where(this.ownedPersonalNotebookCondition(userId))
+      .where(this.writableEntryCondition(userId))
       .executeTakeFirst();
 
     if (!entry) {
@@ -677,8 +769,6 @@ export class EntriesService {
       ])
       .where('entries.id', '=', entryId)
       .where('entries.author_user_id', '=', userId)
-      .where('notebooks.kind', '=', 'PERSONAL')
-      .where('notebooks.owner_user_id', '=', userId)
       .executeTakeFirst();
 
     if (!row) {
@@ -692,9 +782,13 @@ export class EntriesService {
     userId: string,
     key: string,
     requestHash: string,
+    authorize: () => Promise<void>,
     write: () => Promise<{ status: number; body: T }>,
   ): Promise<IdempotentWriteResult<T>> {
     await lockIdempotencyKey(transaction, userId, key);
+    // Authorize before replay; create/update lock the notebook row inside this
+    // callback so entry writes and M3-1 archive serialize on the same row.
+    await authorize();
 
     const existing = await transaction
       .selectFrom('idempotency_keys')
@@ -837,11 +931,8 @@ export class EntriesService {
         sql<string>`"users"."display_name"`.as('author_display_name'),
       ])
       .where('entries.notebook_id', '=', filters.notebookId)
-      .where('entries.author_user_id', '=', filters.userId)
       .where('entries.deleted_at', 'is', null)
-      .where('notebooks.kind', '=', 'PERSONAL')
-      .where('notebooks.owner_user_id', '=', filters.userId)
-      .where('notebooks.archived_at', 'is', null);
+      .where(this.readableEntryCondition(filters.userId));
 
     if (filters.from !== null) {
       builder = builder.where('entries.record_date', '>=', filters.from);
@@ -942,9 +1033,7 @@ export class EntriesService {
       .where('entries.author_user_id', '=', userId)
       .where('entries.deleted_at', 'is not', null)
       .where(sql<boolean>`"entries"."purge_after" > now()`)
-      .where('notebooks.kind', '=', 'PERSONAL')
-      .where('notebooks.owner_user_id', '=', userId)
-      .where('notebooks.archived_at', 'is', null);
+      .where(this.writableNotebookCondition(userId));
 
     if (cursor !== null) {
       builder = builder.where(
