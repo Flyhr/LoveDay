@@ -7,6 +7,12 @@ version: 1
 # 权限缺失时统一返回 503，不以 202/503 区分邮箱资格。发码请求已计入限流后返回 503 时，保留已计次数和 60 秒冷却。
 # SMTP 由发件箱 worker 投递；验证码请求已成功入队后，SMTP 暂不可用不使该请求返回 503。
 # 首次 413 保存原编辑请求摘要和确认挑战 24 小时；确认令牌 15 分钟，成功确认后失效。
+# 媒体硬截止：RESERVED 预留自创建满 24 小时即不能 complete，返回 409 MEDIA_STATE_CONFLICT；
+# 未绑定 READY 媒体自首次就绪满 7 天即不能绑定，返回 404 NOT_FOUND。两者自截止时刻起立即退出
+# 上传人日常配额计算，不依赖后台任务；后台只清理未引用对象，不重复释放。已受理并处于 PROCESSING
+# 的媒体不受预留截止限制；已成功的 complete 或绑定请求按幂等键重放原结果，不受截止影响。
+# PUT URL 15 分钟；下载 URL 5 分钟；重试和缩略图变化不续期，首次绑定后停止计时。取消成功或最终处理失败
+# 立即且仅一次释放日常配额；处理中的暂时失败、独立缩略图失败和整篇日记 30 天墓碑不触发该立即释放。
 # 注册按挑战与 Idempotency-Key 绑定独立重放记录；只保存服务端密钥保护的请求摘要、会话关联、到期与认证加密响应，不把令牌写入 idempotency_keys.response_body。
 codes:
   VALIDATION_ERROR:
@@ -41,7 +47,7 @@ codes:
     userAction: 刷新 token；失败则重新登录
   NOT_FOUND:
     httpStatus: 404
-    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）
+    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）；未绑定 READY 媒体自首次就绪满 7 天后不能再绑定，已满 24 小时预留截止的 RESERVED 也不能再绑定，返回此码
     retryable: false
     userAction: 返回列表刷新
   VERSION_CONFLICT:
@@ -61,9 +67,9 @@ codes:
     userAction: 先在原日记移除其他附件后再恢复
   MEDIA_NOT_READY:
     httpStatus: 409
-    meaning: 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码
+    meaning: 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定（NOT_FOUND），均不返回本码
     retryable: true
-    userAction: 轮询媒体状态，READY 后重试；文字阶段省略 replaceMedia 或传 false
+    userAction: 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体；文字阶段省略 replaceMedia 或传 false
   MEDIA_IN_USE:
     httpStatus: 409
     meaning: 媒体已被日记引用，不能删除
@@ -71,7 +77,7 @@ codes:
     userAction: 先解除引用（墓碑期需等待 purge）
   MEDIA_STATE_CONFLICT:
     httpStatus: 409
-    meaning: 当前上传状态不允许该操作
+    meaning: 当前上传状态不允许该操作；含仍为 RESERVED 的预留自创建满 24 小时后的 complete。已受理并处于 PROCESSING 的媒体不受预留截止限制；已成功的同键同请求重放原结果
     retryable: false
     userAction: 重新初始化上传
   IDEMPOTENCY_CONFLICT:
@@ -96,9 +102,9 @@ codes:
     userAction: 压缩或更换文件
   QUOTA_EXCEEDED:
     httpStatus: 413
-    meaning: 账号日常存储配额不足；按每个媒体原始上传字节数计一次，恰好等于上限可用，超出才返回。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.dailyStorage
+    meaning: 账号日常存储配额不足；按每个媒体原始上传字节数计一次，恰好等于上限可用，超出才返回；上传取消成功或媒体最终处理失败时立即且仅一次释放日常配额，重试中的暂时失败、缩略图失败和整篇日记 30 天墓碑期不释放。仍为 RESERVED 的预留满 24 小时、未绑定 READY 满 7 天时，自截止时刻起立即退出日常配额计算，即使后台尚未清理也不占额度；已受理 PROCESSING、已绑定、整篇墓碑及回收站不按该规则释放，后台只清理未引用对象且不重复释放。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.dailyStorage
     retryable: false
-    userAction: 清理日常媒体（墓碑到期前仍占配额）后重试
+    userAction: 清理日常媒体（墓碑到期前仍占配额）后重试；已过截止的预留或未绑定媒体不再占配额
   RECYCLE_BIN_QUOTA_EXCEEDED:
     httpStatus: 413
     meaning: 上传人回收站剩余容量不足，附件无法从日常配额转入；回收站为独立配额，自移入起保留 30 天，恰好等于上限可用。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.recycleBin
@@ -106,7 +112,7 @@ codes:
     userAction: 逐项确认永久删除放不下的附件，或取消移除
   UNSUPPORTED_MEDIA_TYPE:
     httpStatus: 415
-    meaning: 附件格式、容器或编码不在按 kind 的允许范围内，或文件扩展名、声明类型与内容校验不一致
+    meaning: 上传初始化声明的 MIME 类型、容器或文件扩展名不在该 kind 的允许范围内；complete 受理后的实际内容异步校验或处理最终失败不返回该码，媒体转为 FAILED
     retryable: false
     userAction: 转为支持的格式
   INVALID_CURSOR:

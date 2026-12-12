@@ -63,6 +63,20 @@ x-mediaPolicy:
   quotaBytes:
     dailyStorage: 10737418240
     recycleBin: 10737418240
+  lifecycle:
+    description: |
+      RESERVED 预留自创建起保留 reservationTtlHours 小时；满 24 小时即不能 complete（409 MEDIA_STATE_CONFLICT），也不能再绑定（404 NOT_FOUND）。
+      已受理并进入 PROCESSING 的媒体不受预留截止限制。未绑定媒体自首次进入 READY 起保留 unboundReadyRetentionDays 天；
+      满 7 天即不能绑定，返回 404 NOT_FOUND；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。
+      两类截止时刻起，媒体立即退出上传人日常配额计算，不依赖后台任务；后台只清理未引用对象，不重复释放。
+      已成功的 complete 或绑定请求按幂等键重放原结果，不受截止影响。整篇日记墓碑保留 entryTombstoneRetentionDays 天，
+      编辑移除最后引用转入回收站后保留 recycleBinRetentionDays 天，均按各自原配额规则执行。
+    reservationTtlHours: 24
+    uploadUrlTtlSeconds: 900
+    downloadUrlTtlSeconds: 300
+    unboundReadyRetentionDays: 7
+    recycleBinRetentionDays: 30
+    entryTombstoneRetentionDays: 30
 paths:
   /health:
     get:
@@ -1135,8 +1149,8 @@ paths:
   /entries:
     post:
       operationId: createEntry
-      summary: 在可写日记本新增日记，正文非空或至少一个 READY 附件。同一请求复用幂等键。
-      description: 个人本仅限所有者写入；活跃情侣本双方成员均可写入；归档情侣本、非成员或未知本统一返回 404 NOT_FOUND。幂等重放前重新校验写资格与归档状态。
+      summary: 在可写日记本新增日记，正文非空或至少一个保留期内的 READY 附件。同一请求复用幂等键。
+      description: 个人本仅限所有者写入；活跃情侣本双方成员均可写入；归档情侣本、非成员或未知本统一返回 404 NOT_FOUND。mediaIds 中已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的未绑定 READY）不能再绑定，返回 404 NOT_FOUND；已成功的同键同请求仍重放原结果，不受截止影响。幂等重放前重新校验写资格与归档状态。
       security:
       - bearerAuth: []
       responses:
@@ -1159,13 +1173,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: NOT_FOUND
+          description: NOT_FOUND；含 mediaIds 中已过期未绑定的媒体
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT
+          description: MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT；已过期未绑定的媒体返回 404，不返回 MEDIA_NOT_READY
           content:
             application/json:
               schema:
@@ -1488,8 +1502,8 @@ paths:
           format: uuid
     put:
       operationId: updateEntry
-      summary: 仅作者可在可写日记本替换内容。按版本校验；只有移除最后一个引用时才将附件转入上传人的 30 天回收站，空间不足返回 413 和确认令牌供逐文件确认。
-      description: 活跃情侣本成员可写，但仅日记作者可编辑；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。版本冲突返回 409 VERSION_CONFLICT。
+      summary: 仅作者可在可写日记本替换内容。按版本校验；只有移除最后一个引用时才将附件转入上传人的 30 天回收站（不再计入日常配额），空间不足返回 413 和确认令牌供逐文件确认。
+      description: 活跃情侣本成员可写，但仅日记作者可编辑；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。版本冲突返回 409 VERSION_CONFLICT。mediaIds 中已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的未绑定 READY）不能再绑定，返回 404 NOT_FOUND；已成功的同键同请求仍重放原结果，不受截止影响。
       security:
       - bearerAuth: []
       responses:
@@ -1512,19 +1526,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: NOT_FOUND
+          description: NOT_FOUND；含 mediaIds 中已过期未绑定的媒体
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: VERSION_CONFLICT / MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT / CONFIRMATION_INVALID
+          description: VERSION_CONFLICT / MEDIA_NOT_READY / IDEMPOTENCY_CONFLICT / CONFIRMATION_INVALID；已过期未绑定的媒体返回 404，不返回 MEDIA_NOT_READY
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: RECYCLE_BIN_QUOTA_EXCEEDED；仅移除最后一个引用时转入上传人回收站，上限见 x-mediaPolicy.quotaBytes.recycleBin，恰好等于上限可用，超出才返回。
+          description: RECYCLE_BIN_QUOTA_EXCEEDED；仅移除最后一个引用时转入上传人回收站并自移入起保留 30 天，上限见 x-mediaPolicy.quotaBytes.recycleBin 与 x-mediaPolicy.lifecycle.recycleBinRetentionDays，恰好等于上限可用，超出才返回。
           content:
             application/json:
               schema:
@@ -1559,7 +1573,7 @@ paths:
               $ref: '#/components/schemas/EntryUpdate'
     delete:
       operationId: deleteEntry
-      summary: 仅作者可在可写日记本按版本软删除日记。30 天墓碑期保留附件关联、对象及日常配额，到期后清理。
+      summary: 仅作者可在可写日记本按版本软删除日记。30 天墓碑期（x-mediaPolicy.lifecycle.entryTombstoneRetentionDays）保留附件关联、对象及日常配额，到期后清理。
       description: 个人本仅所有者、活跃情侣本仅成员可写；删除仍限日记作者。归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。
       security:
       - bearerAuth: []
@@ -1763,7 +1777,8 @@ paths:
   /media:
     post:
       operationId: initMedia
-      summary: 在可写日记本预留上传人配额，签发 15 分钟的 PUT URL。
+      summary: 在可写日记本预留上传人日常配额，预留自创建起最多保留 24 小时，签发 15 分钟 PUT URL。
+      description: 预留自创建起保留 24 小时；仍为 RESERVED 的预留满 24 小时即不能 complete，返回 409 MEDIA_STATE_CONFLICT，也不能再绑定，返回 404 NOT_FOUND。初始化只校验声明的 MIME 类型、容器和文件扩展名，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE；实际内容在 complete 受理后异步校验，失败时媒体转为 FAILED，不返回 415。截止时刻起预留立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。
       security:
       - bearerAuth: []
       responses:
@@ -1804,7 +1819,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '415':
-          description: UNSUPPORTED_MEDIA_TYPE
+          description: UNSUPPORTED_MEDIA_TYPE；仅针对初始化声明的 MIME 类型、容器或文件扩展名；实际内容异步校验失败转 FAILED，不返回此码。
           content:
             application/json:
               schema:
@@ -1839,8 +1854,8 @@ paths:
   /media/{id}/complete:
     post:
       operationId: completeMedia
-      summary: 由上传人按版本确认上传，核对大小、声明类型和校验和，再由后台检查实际内容。
-      description: version 与当前值一致且状态允许时受理并递增；状态不允许返回 MEDIA_STATE_CONFLICT。同键同请求在访问资格仍成立时重放原结果，不重复创建任务或扣配额。
+      summary: 由上传人按版本确认上传，核对对象存在、大小、声明类型和校验和后受理，再由后台校验实际内容。
+      description: version 与当前值一致且状态允许时受理并递增；状态不允许返回 MEDIA_STATE_CONFLICT。仍为 RESERVED 的预留自创建满 24 小时即不能 complete，返回 MEDIA_STATE_CONFLICT；已受理并处于 PROCESSING 的媒体不受此截止限制，已成功的同键同请求在截止后仍重放原结果。截止时刻起媒体立即退出上传人日常配额计算，后台只清理未引用对象且不重复释放。后台处理最终失败（包括实际内容校验失败）时媒体转为 FAILED，并立即且仅一次释放日常配额，complete 不返回 415；处理中的暂时失败和独立缩略图失败不释放配额，缩略图失败只更新 thumbStatus。
       security:
       - bearerAuth: []
       responses:
@@ -1869,13 +1884,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: VERSION_CONFLICT / MEDIA_STATE_CONFLICT / IDEMPOTENCY_CONFLICT
+          description: VERSION_CONFLICT / MEDIA_STATE_CONFLICT（含满 24 小时未受理的 RESERVED）/ IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: FILE_TOO_LARGE / QUOTA_EXCEEDED；日常配额按媒体原始上传字节数计一次，上限见 x-mediaPolicy.quotaBytes.dailyStorage，恰好等于上限可用，超出才返回。
+          description: FILE_TOO_LARGE / QUOTA_EXCEEDED；日常配额按媒体原始上传字节数计一次，上限见 x-mediaPolicy.quotaBytes.dailyStorage，恰好等于上限可用，超出才返回；已过 24 小时截止的预留不再占用日常配额。
           content:
             application/json:
               schema:
@@ -1907,6 +1922,7 @@ paths:
     get:
       operationId: getMedia
       summary: 上传人可查询待绑定媒体。已绑定媒体的查询沿用可读日记的权限。回收站条目返回 404。
+      description: 未绑定媒体自首次进入 READY 起保留 7 天；满 7 天即不能绑定，绑定请求返回 404 NOT_FOUND；满 24 小时的 RESERVED 同样不能再绑定。处理耗时不占用这 7 天，重试和缩略图变化不续期；首次绑定后停止计时。满 7 天后媒体立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。清理前查询仍可能返回该记录，但不表示仍可绑定。
       security:
       - bearerAuth: []
       responses:
@@ -1958,7 +1974,7 @@ paths:
     delete:
       operationId: deleteMedia
       summary: 上传人按版本取消或删除可写日记本中的未引用媒体。已引用媒体返回 409；回收站条目返回 404。
-      description: version 与当前值一致且未被引用时受理并递增；已引用返回 MEDIA_IN_USE。同键同请求在访问资格仍成立时重放原结果，不重复创建清理任务或释放额度。
+      description: version 与当前值一致且未被引用时受理并递增；已引用返回 MEDIA_IN_USE。取消成功立即且仅一次释放日常配额，后台随后清理未引用对象；重复取消或清理不重复释放。已过预留或未绑定保留截止的媒体不再计入日常配额，取消或清理不重复释放。同键同请求在访问资格仍成立时重放原结果，不重复创建清理任务或释放额度。
       security:
       - bearerAuth: []
       responses:
@@ -2019,6 +2035,7 @@ paths:
     get:
       operationId: downloadMedia
       summary: 对当前有权读取的 READY 媒体签发 5 分钟下载 URL。回收站条目返回 404。
+      description: 下载 URL 有效 300 秒，过期后客户端重新请求，不把过期 URL 存入数据库。
       security:
       - bearerAuth: []
       responses:
@@ -2290,6 +2307,7 @@ components:
           items: *id004
           maxItems: 20
           uniqueItems: true
+          description: 仅可引用 READY 媒体；未绑定媒体自首次进入 READY 起保留 7 天，满 7 天即不能绑定，返回 404 NOT_FOUND；已满 24 小时预留截止的 RESERVED 也不能再绑定，返回 404 NOT_FOUND。处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。满 7 天后该媒体立即退出上传人日常配额计算，不依赖后台清理；已成功的绑定请求按幂等键重放原结果，不受截止影响。
       required:
       - notebookId
       - recordDate
@@ -2667,7 +2685,7 @@ components:
         mimeType:
           type: string
           maxLength: 100
-          description: 允许值按 kind 见 openapi 的 x-mediaPolicy.formats；服务端校验格式、容器和编码，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE，请求 schema 不设 enum，避免格式错误先被 400 拦截。
+          description: 允许值按 kind 见 openapi 的 x-mediaPolicy.formats；初始化只校验声明的 MIME 类型、容器和文件扩展名，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE；实际内容（包括视频编码）在 complete 受理后异步校验，失败时媒体转为 FAILED，不返回 415。请求 schema 不设 enum，避免格式错误先被 400 拦截。
         sizeBytes:
           type: integer
           minimum: 1
@@ -2712,6 +2730,7 @@ components:
         expiresIn:
           type: integer
           const: 900
+          description: PUT URL 有效期 900 秒；媒体预留自创建起保留 24 小时，满 24 小时未受理即不能 complete，返回 409 MEDIA_STATE_CONFLICT，并自截止时刻起退出日常配额；见 x-mediaPolicy.lifecycle。
       required:
       - id
       - status
@@ -2722,6 +2741,7 @@ components:
       additionalProperties: false
     Media:
       type: object
+      description: RESERVED 预留自创建起保留 24 小时，满 24 小时未受理即不能 complete（409 MEDIA_STATE_CONFLICT）或绑定（404 NOT_FOUND），并自截止时刻起退出日常配额；已受理并处于 PROCESSING 的媒体不受此限。未绑定媒体自首次进入 READY 起保留 7 天，满 7 天即不能绑定（404 NOT_FOUND）；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。两类截止后后台只清理未引用对象且不重复释放；已成功的 complete 或绑定请求按幂等键重放原结果。编辑移除最后一个引用时转入上传人回收站并保留 30 天。
       properties:
         notebookId:
           type: string
@@ -2751,6 +2771,7 @@ components:
           - FAILED
           - DELETING
           - DELETED
+          description: RESERVED 为预留上传，满 24 小时未受理后即使尚未清理也不能 complete 或绑定；PROCESSING 为后台处理中，不受预留截止限制；READY 可绑定，但未绑定满 7 天后即使仍显示 READY 也不能绑定；FAILED 为最终处理失败并已立即且仅一次释放日常配额；DELETING/DELETED 为取消或清理。截止即退出日常配额，后台清理不重复释放。处理中的暂时失败不释放配额，缩略图失败只改变 thumbStatus。
         version:
           type: integer
           minimum: 1
@@ -2782,6 +2803,7 @@ components:
           - READY
           - FAILED
           - NOT_APPLICABLE
+          description: 缩略图状态独立；FAILED 只表示缩略图失败，不改变媒体 status，也不释放日常配额。
         thumbFailureCode:
           type:
           - string
@@ -2890,7 +2912,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: 自 removedAt 起 30 天到期；到期即退出回收站逻辑用量，列表不再返回，恢复返回 410，物理对象由 worker 随后清理，清理完成后恢复返回 404。
+          description: 自 removedAt 起 30 天到期（x-mediaPolicy.lifecycle.recycleBinRetentionDays）；到期即退出回收站逻辑用量，列表不再返回，恢复返回 410，物理对象由 worker 随后清理，清理完成后恢复返回 404。
       required:
       - id
       - notebookId
