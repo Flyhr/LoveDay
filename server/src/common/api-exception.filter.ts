@@ -42,6 +42,7 @@ const SAFE_MESSAGES: Record<PublicErrorCode, string> = {
   MEDIA_NOT_READY: '附件尚未就绪，暂不能引用',
   MEDIA_STATE_CONFLICT: '上传状态已变化，请重新初始化上传',
   FILE_TOO_LARGE: '附件过大，请压缩或更换文件',
+  QUOTA_EXCEEDED: '日常存储空间不足，请清理后重试',
   UNSUPPORTED_MEDIA_TYPE: '附件格式不支持，请更换文件',
   ENTRY_NOT_DELETED: '日记不在最近删除中',
   PURGE_EXPIRED: '日记已超过可恢复期限',

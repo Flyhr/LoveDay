@@ -11,6 +11,7 @@ export type PublicErrorCode =
   | 'MEDIA_NOT_READY'
   | 'MEDIA_STATE_CONFLICT'
   | 'FILE_TOO_LARGE'
+  | 'QUOTA_EXCEEDED'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'ENTRY_NOT_DELETED'
   | 'PURGE_EXPIRED'
@@ -90,6 +91,10 @@ export function mediaStateConflict(): ApiError {
 
 export function fileTooLarge(): ApiError {
   return new ApiError('FILE_TOO_LARGE', 413, '附件过大，请压缩或更换文件');
+}
+
+export function quotaExceeded(): ApiError {
+  return new ApiError('QUOTA_EXCEEDED', 413, '日常存储空间不足，请清理后重试');
 }
 
 export function unsupportedMediaType(): ApiError {

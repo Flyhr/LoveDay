@@ -63,6 +63,26 @@ export interface EntriesTable {
   purge_after: Date | null;
 }
 
+export interface MediaTable {
+  id: string;
+  notebook_id: string;
+  uploader_user_id: string | null;
+  size_bytes: string;
+  status: 'RESERVED' | 'PROCESSING' | 'READY' | 'FAILED' | 'DELETING' | 'DELETED';
+  created_at: Date;
+  first_ready_at: Date | null;
+  first_bound_at: Date | null;
+}
+
+export interface EntryMediaTable {
+  notebook_id: string;
+  media_id: string;
+}
+
+export interface MediaRecycleBinTable {
+  media_id: string;
+}
+
 export interface VerificationCodesTable {
   id: string;
   email_normalized: string;
@@ -135,6 +155,9 @@ export interface Database {
   notebook_members: NotebookMembersTable;
   couple_invitations: CoupleInvitationsTable;
   entries: EntriesTable;
+  media: MediaTable;
+  entry_media: EntryMediaTable;
+  media_recycle_bin: MediaRecycleBinTable;
   idempotency_keys: IdempotencyKeysTable;
   registration_idempotency: RegistrationIdempotencyTable;
   email_outbox: EmailOutboxTable;
