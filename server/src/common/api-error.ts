@@ -9,6 +9,7 @@ export type PublicErrorCode =
   | 'INVALID_CURSOR'
   | 'VERSION_CONFLICT'
   | 'MEDIA_NOT_READY'
+  | 'MEDIA_STATE_CONFLICT'
   | 'FILE_TOO_LARGE'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'ENTRY_NOT_DELETED'
@@ -81,6 +82,10 @@ export function versionConflict(): ApiError {
 
 export function mediaNotReady(): ApiError {
   return new ApiError('MEDIA_NOT_READY', 409, '附件尚未就绪，暂不能引用');
+}
+
+export function mediaStateConflict(): ApiError {
+  return new ApiError('MEDIA_STATE_CONFLICT', 409, '上传状态已变化，请重新初始化上传');
 }
 
 export function fileTooLarge(): ApiError {
