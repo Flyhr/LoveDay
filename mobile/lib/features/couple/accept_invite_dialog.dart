@@ -46,7 +46,7 @@ class _AcceptInviteDialogState extends ConsumerState<AcceptInviteDialog> {
         Navigator.of(context).pop();
       }
     });
-    return AlertDialog(
+    final dialog = AlertDialog(
       title: const Text('接受邀请'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -91,6 +91,7 @@ class _AcceptInviteDialogState extends ConsumerState<AcceptInviteDialog> {
         ),
       ],
     );
+    return PopScope(canPop: !_submitting, child: dialog);
   }
 
   Future<void> _accept() async {
