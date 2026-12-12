@@ -2,6 +2,11 @@ import { AwsV4Signer } from 'aws4fetch';
 import { z } from 'zod';
 import { mediaStateConflict, serviceUnavailable } from '../common/api-error';
 import type { MediaInitDto } from './media.dto';
+import {
+  pathStyleObjectUrl,
+  s3BucketSchema,
+  s3RegionSchema,
+} from './media-storage-config';
 
 type UploadReservation = Pick<
   MediaInitDto,
@@ -18,33 +23,9 @@ export function quarantineObjectKey(notebookId: string, mediaId: string): string
 const uploadConfig = z.object({
   S3_UPLOAD_ACCESS_KEY: z.string().regex(/^(?!REPLACE_WITH)[\w.-]+$/i),
   S3_UPLOAD_SECRET_KEY: z.string().regex(/^(?!REPLACE_WITH)[!-~]+$/i),
-  S3_REGION: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).default('us-east-1'),
-  S3_BUCKET: z.string()
-    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
-    .refine((name) => !name.includes('..') && !z.regexes.ipv4.test(name)),
+  S3_REGION: s3RegionSchema,
+  S3_BUCKET: s3BucketSchema,
 });
-
-function uploadEndpoint(): URL {
-  let endpoint = process.env.S3_ENDPOINT;
-  if (endpoint === undefined) {
-    const port = process.env.S3_PORT ?? '8333';
-    if (!/^\d{1,5}$/.test(port)) {
-      throw serviceUnavailable();
-    }
-    endpoint = `http://127.0.0.1:${port}`;
-  }
-
-  const url = URL.parse(endpoint);
-  if (
-    !url ||
-    !/^https?:\/\/[^/]/i.test(endpoint) ||
-    /[\s\\@?#]/.test(endpoint) ||
-    url.port === '0'
-  ) {
-    throw serviceUnavailable();
-  }
-  return url;
-}
 
 export async function signMediaUpload(reservation: UploadReservation, now: Date) {
   const { notebookId, mediaId, mimeType, sizeBytes, checksumSha256 } = reservation;
@@ -58,9 +39,10 @@ export async function signMediaUpload(reservation: UploadReservation, now: Date)
   if (!config.success) {
     throw serviceUnavailable();
   }
-  const url = uploadEndpoint();
-  const key = quarantineObjectKey(notebookId, mediaId);
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${config.data.S3_BUCKET}/${key}`;
+  const url = pathStyleObjectUrl(
+    config.data.S3_BUCKET,
+    quarantineObjectKey(notebookId, mediaId),
+  );
   url.searchParams.set('X-Amz-Expires', String(expiresIn));
   const headers = {
     'Content-Type': mimeType,
