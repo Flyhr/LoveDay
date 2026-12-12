@@ -332,6 +332,23 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
       if (!_isCurrent(epoch, generation)) {
         return;
       }
+      final notebook = await ref
+          .read(personalDiaryRepositoryProvider)
+          .findActivePersonalNotebook();
+      if (!_isCurrent(epoch, generation)) {
+        return;
+      }
+      if (notebook.id != entry.notebookId) {
+        setState(() {
+          _loading = false;
+          _entry = null;
+          _error = const ApiException(
+            code: ApiErrorCode.notFound,
+            message: '日记不存在',
+          );
+        });
+        return;
+      }
       setState(() {
         _entry = entry;
         _pending = null;
@@ -372,6 +389,18 @@ class _DiaryDetailPageState extends ConsumerState<DiaryDetailPage> {
         retry: () => _loadEntry(showLoading: false),
         retryLabel: '重新加载',
       );
+    } on PersonalNotebookUnavailable {
+      if (!_isCurrent(epoch, generation)) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _entry = null;
+        _error = const ApiException(
+          code: ApiErrorCode.notFound,
+          message: '日记不存在',
+        );
+      });
     }
   }
 

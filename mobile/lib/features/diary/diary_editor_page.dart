@@ -334,6 +334,21 @@ class _DiaryEditorPageState extends ConsumerState<DiaryEditorPage> {
       }
       if (draft != null) {
         final loadedDraft = draft;
+        final personalNotebookId = await store.readLastPersonalNotebookId();
+        if (!_isCurrent(epoch, generation, store)) {
+          return;
+        }
+        if (personalNotebookId != null &&
+            personalNotebookId != loadedDraft.notebookId) {
+          setState(() {
+            _loading = false;
+            _loadError = const ApiException(
+              code: ApiErrorCode.notFound,
+              message: '日记不存在',
+            );
+          });
+          return;
+        }
         final recordDate = IsoDate.parse(loadedDraft.recordDate);
         final pending = await store.findLatestPendingItemForDraft(
           loadedDraft.id,

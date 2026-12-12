@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/online_action.dart';
 import '../../app/retry_action_button.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
@@ -27,6 +28,8 @@ class DiaryEntryList extends ConsumerStatefulWidget {
     this.groupByDate = false,
     this.emptyAction,
     this.bottomPadding = 24,
+    this.onlineOnly = false,
+    this.showAuthor = false,
   });
 
   final String notebookId;
@@ -37,6 +40,12 @@ class DiaryEntryList extends ConsumerStatefulWidget {
   final ValueChanged<EntrySummary> onOpenEntry;
   final ValueChanged<String>? onOpenDraft;
   final double bottomPadding;
+
+  /// 只读取在线接口：不读缓存、不写草稿，也不回退到本地内容。
+  final bool onlineOnly;
+
+  /// 情侣本卡片显示作者「我」、对方昵称或「对方」。
+  final bool showAuthor;
 
   @override
   ConsumerState<DiaryEntryList> createState() => _DiaryEntryListState();
@@ -107,7 +116,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
     ref.listen<DraftAccessStatus>(
       draftSyncControllerProvider.select((session) => session.status),
       (previous, next) {
-        if (previous == next || !mounted) {
+        if (previous == next || !mounted || widget.onlineOnly) {
           return;
         }
         _loadFirst(showInitial: false);
@@ -163,6 +172,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
                   entry: entry,
                   pending: _pendingByEntryId[entry.id],
                   isLocalNew: draftId != null,
+                  showAuthor: widget.showAuthor,
                   onTap: () {
                     final openDraft = widget.onOpenDraft;
                     if (draftId != null && openDraft != null) {
@@ -213,10 +223,25 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       }
     });
 
-    final session = ref.read(draftSyncControllerProvider);
-    if (!session.online) {
-      if (await _loadLocal(epoch, generation)) {
+    if (widget.onlineOnly) {
+      if (!requireOnlineAction(context, ref)) {
+        if (!_isCurrent(epoch, generation)) {
+          return;
+        }
+        setState(() {
+          _initialLoading = false;
+          _refreshing = false;
+          _offline = false;
+          _error = _networkError();
+        });
         return;
+      }
+    } else {
+      final session = ref.read(draftSyncControllerProvider);
+      if (!session.online) {
+        if (await _loadLocal(epoch, generation)) {
+          return;
+        }
       }
     }
 
@@ -247,11 +272,16 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       if (!_isCurrent(epoch, generation)) {
         return;
       }
-      if (error.isNetwork && await _loadLocal(epoch, generation)) {
-        return;
+      if (error.isNetwork && !widget.onlineOnly) {
+        if (await _loadLocal(epoch, generation)) {
+          return;
+        }
+        if (!_isCurrent(epoch, generation)) {
+          return;
+        }
       }
-      if (!_isCurrent(epoch, generation)) {
-        return;
+      if (error.isNetwork && widget.onlineOnly && mounted) {
+        showActionToast(context, networkUnavailableMessage);
       }
       setState(() {
         _initialLoading = false;
@@ -266,6 +296,9 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
   }
 
   Future<bool> _loadLocal(int epoch, int generation) async {
+    if (widget.onlineOnly) {
+      return false;
+    }
     final store = ref.read(draftSyncControllerProvider).store;
     if (store == null) {
       return false;
@@ -316,11 +349,19 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       return;
     }
     final session = ref.read(draftSyncControllerProvider);
-    if (session.online) {
+    if (session.online && !widget.onlineOnly) {
       unawaited(
         ref.read(draftSyncControllerProvider.notifier).refreshOfflineCache(),
       );
     }
+  }
+
+  ApiException _networkError() {
+    return const ApiException(
+      code: ApiErrorCode.network,
+      message: networkUnavailableMessage,
+      isNetwork: true,
+    );
   }
 
   Widget _offlineLabel() {
@@ -337,7 +378,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
     );
   }
 
-  Future<void> _loadMore() async {
+  Future<void> _loadMore({bool notify = false}) async {
     final cursor = _nextCursor;
     if (cursor == null ||
         _initialLoading ||
@@ -345,6 +386,10 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
         _loadingMore ||
         _error != null ||
         _moreError != null) {
+      return;
+    }
+    if (widget.onlineOnly &&
+        !requireOnlineAction(context, ref, notify: notify)) {
       return;
     }
     final epoch = ref.read(diarySessionEpochProvider);
@@ -381,6 +426,9 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
     } on ApiException catch (error) {
       if (!_isCurrent(epoch, generation)) {
         return;
+      }
+      if (error.isNetwork && widget.onlineOnly && notify && mounted) {
+        showActionToast(context, networkUnavailableMessage);
       }
       if (error.code == ApiErrorCode.invalidCursor) {
         if (mounted) {
@@ -527,7 +575,10 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Center(
-          child: TextButton(onPressed: _loadMore, child: const Text('加载更多')),
+          child: TextButton(
+            onPressed: () => _loadMore(notify: true),
+            child: const Text('加载更多'),
+          ),
         ),
       );
     }
@@ -542,7 +593,7 @@ class _DiaryEntryListState extends ConsumerState<DiaryEntryList> {
       _moreError = null;
       _moreRetryAfterSeconds = null;
     });
-    _loadMore();
+    _loadMore(notify: true);
   }
 }
 
@@ -601,12 +652,14 @@ class _EntryCard extends StatelessWidget {
     required this.onTap,
     this.pending,
     this.isLocalNew = false,
+    this.showAuthor = false,
   });
 
   final EntrySummary entry;
   final VoidCallback onTap;
   final PendingSyncItem? pending;
   final bool isLocalNew;
+  final bool showAuthor;
 
   @override
   Widget build(BuildContext context) {
@@ -631,6 +684,19 @@ class _EntryCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (showAuthor) ...[
+                Text(
+                  formatEntryAuthor(
+                    isAuthor: entry.isAuthor,
+                    authorDisplayName: entry.authorDisplayName,
+                  ),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: LoveDayColors.mutedInk,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
               if (hasTitle) ...[
                 Text(
                   entry.title,

@@ -197,6 +197,8 @@ class DeletedEntrySummary extends EntrySummary {
     required super.bodyPreview,
     required super.version,
     required this.purgeAfter,
+    super.notebookId,
+    super.isAuthor,
   });
 
   factory DeletedEntrySummary.fromJson(Map<String, Object?> json) {
@@ -211,6 +213,8 @@ class DeletedEntrySummary extends EntrySummary {
       bodyPreview: summary.bodyPreview,
       version: summary.version,
       purgeAfter: _requiredDateTime(json, 'purgeAfter'),
+      notebookId: summary.notebookId,
+      isAuthor: summary.isAuthor,
     );
   }
 

@@ -70,10 +70,12 @@ class DraftOwnershipCard extends StatelessWidget {
     super.key,
     required this.recordDate,
     required this.onPickDate,
+    this.ownershipLabel = '归属：个人本 · 仅自己可见',
   });
 
   final IsoDate? recordDate;
   final VoidCallback? onPickDate;
+  final String ownershipLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -90,7 +92,7 @@ class DraftOwnershipCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '归属：个人本 · 仅自己可见',
+            ownershipLabel,
             style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(fontWeight: FontWeight.w600),
           ),
@@ -106,10 +108,7 @@ class DraftOwnershipCard extends StatelessWidget {
                     : '记录日期：${formatChineseDate(recordDate!)}',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
-              TextButton(
-                onPressed: onPickDate,
-                child: const Text('选择日期'),
-              ),
+              TextButton(onPressed: onPickDate, child: const Text('选择日期')),
             ],
           ),
         ],
@@ -204,8 +203,7 @@ class DraftPendingStatusCard extends StatelessWidget {
         break;
       case DraftSyncStatus.waiting:
         final next = pending.nextAttemptAt;
-        if (online &&
-            (next == null || !next.isAfter(DateTime.now().toUtc()))) {
+        if (online && (next == null || !next.isAfter(DateTime.now().toUtc()))) {
           statusAction('重试', () => onRetry(pending));
         }
       case DraftSyncStatus.uncertain:

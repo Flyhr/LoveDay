@@ -76,6 +76,17 @@ String formatChineseMonth(IsoMonth month) {
   return '${month.year}年${month.month}月';
 }
 
+String formatEntryAuthor({required bool isAuthor, String? authorDisplayName}) {
+  if (isAuthor) {
+    return '我';
+  }
+  final name = authorDisplayName?.trim();
+  if (name == null || name.isEmpty) {
+    return '对方';
+  }
+  return name;
+}
+
 String formatRemainingDays(DateTime purgeAfter, {DateTime? now}) {
   final remaining = purgeAfter.toUtc().difference(
     (now ?? DateTime.now()).toUtc(),
