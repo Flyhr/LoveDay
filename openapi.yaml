@@ -1992,7 +1992,7 @@ paths:
         仅上传人可在可写日记本取消或删除未引用媒体，取消范围包含 RESERVED、PROCESSING、READY 和 FAILED；未引用且不在回收站才可受理。非上传人、失去日记本写权限、未知媒体或回收站条目统一返回 404 NOT_FOUND。
         媒体被任一 entry_media 引用时返回 409 MEDIA_IN_USE，包括引用它的日记已软删除、仍在 30 天墓碑期的情况；此时不取消、不删除对象、不释放配额。新请求版本不一致返回 409 VERSION_CONFLICT。
         同键同请求先复核当前上传人和日记本写权限，仍成立时重放原 202，不重复创建清理任务或释放配额；失去权限返回 404 NOT_FOUND。幂等记录保留 30 天；相同键对应不同请求返回 409 IDEMPOTENCY_CONFLICT，换新键提交旧 version 返回 409 VERSION_CONFLICT，提交当前 version 且媒体已处于 DELETING 或 DELETED 返回 409 MEDIA_STATE_CONFLICT，不重复创建清理任务或释放配额。
-        受理时在同一事务递增 version、转为 DELETING、立即且仅一次释放日常配额，并提交唯一 DELETE_MEDIA 任务。取消后不再签发上传链接，也不接受新的 complete 请求；已签发的 PUT URL 到期前不提前删除对象，DELETE_MEDIA 等待链接失效并考虑在途上传，删除前再次复核引用。迟到的 VALIDATE_MEDIA 结果不得改变 DELETING 或 DELETED 状态。
+        取消成功时在同一事务内递增 version、转为 DELETING、立即且仅一次释放日常配额，并提交唯一 DELETE_MEDIA 任务。取消后不再签发上传链接，也不接受新的 complete 请求。DELETE_MEDIA 最早执行时刻为 min(取消时刻 + 15 分钟, 预留创建时刻 + 24 小时) + 15 分钟。若已到该时刻，删除前再次复核引用后即可清理。迟到的 VALIDATE_MEDIA 结果不得改变 DELETING 或 DELETED 状态。
         清理任务最多执行 5 次，逐次延长重试间隔；最终失败保留媒体和任务记录并告警。已过预留或未绑定保留截止的媒体不再计入日常配额，取消或清理不重复释放。
       security:
       - bearerAuth: []

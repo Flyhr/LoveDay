@@ -19,8 +19,9 @@ version: 1
 # 核对实际对象时先判大小：对象存在且超过该类单文件上限返回 413 FILE_TOO_LARGE；对象未到或未超限但大小/声明类型不符、checksum 不符返回 409 MEDIA_STATE_CONFLICT，并保留原预留。
 # 依赖不可用返回 503 SERVICE_UNAVAILABLE。受理在同一事务递增版本、转 PROCESSING 并提交唯一 VALIDATE_MEDIA。
 # 取消含 PROCESSING，仅上传人可在可写本执行；未引用且不在回收站才可取消，墓碑引用也返回 409 MEDIA_IN_USE。
-# 转 DELETING 时立即且仅一次释放日常配额并排队唯一 DELETE_MEDIA；迟到的 VALIDATE_MEDIA 结果不得回写，
-# DELETE_MEDIA 等已签发上传链接失效并复核引用后清理，最多 5 次递增退避，最终失败保留记录并告警。
+# 取消成功转 DELETING 时立即且仅一次释放日常配额并排队唯一 DELETE_MEDIA；迟到的 VALIDATE_MEDIA 结果不得回写。
+# DELETE_MEDIA 最早执行时刻为 min(取消时刻 + 15 分钟, 预留创建时刻 + 24 小时) + 15 分钟，已到该时刻的可在删除前再次复核引用后立即清理；
+# 最多 5 次递增退避，最终失败保留记录并告警。
 # POST /media 按上传账号独立限流，每分钟 60 次，含重试。幂等记录保留 30 天，不保存签名 URL。
 # 同键同请求先复核写权限，失去权限返回 404 NOT_FOUND。有效 RESERVED 预留复用原媒体 ID，重新签发 PUT URL，返回 201，不延长预留、不重复扣减配额。
 # PUT URL 最长有效 900 秒且不得晚于原预留截止时间到期；下载 URL 5 分钟；重试和缩略图变化不续期，首次绑定后停止计时。取消成功或最终处理失败
