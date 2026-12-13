@@ -13,6 +13,7 @@ import {
   executeMediaDeleteJob,
   type MediaDeleteExecutionResult,
 } from './media-delete-execution';
+import { expireReservedMedia } from './media-expiration';
 
 const POLL_INTERVAL_MS = 1_000;
 const ERROR_SLEEP_MS = 5_000;
@@ -76,6 +77,14 @@ export class MediaDeleteWorker {
     }
     for (const alert of result.alerts) {
       this.logTerminalAlert(alert);
+    }
+
+    const expiration = await expireReservedMedia(this.database);
+    if (expiration.expired > 0) {
+      this.log.info(
+        { expired: expiration.expired },
+        'expired media reservations moved to deleting',
+      );
     }
   }
 
