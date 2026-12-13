@@ -12,7 +12,11 @@ import {
   type MediaDeleteClaim,
   type MediaDeleteFailureResult,
 } from './media-delete-queue';
-import { deleteQuarantineObject } from './media-quarantine-delete';
+import {
+  deleteImageObject,
+  deleteImageThumbnailObject,
+  deleteQuarantineObject,
+} from './media-quarantine-delete';
 
 export type MediaDeleteExecutionResult =
   | { outcome: 'DELETED' }
@@ -21,6 +25,7 @@ export type MediaDeleteExecutionResult =
 interface LockedMedia {
   id: string;
   notebook_id: string;
+  kind: MediaTable['kind'];
   status: MediaTable['status'];
 }
 
@@ -51,7 +56,7 @@ async function lockAndVerifyMediaDelete(
   claim: MediaDeleteClaim,
 ): Promise<LockedTarget> {
   const mediaResult = await sql<LockedMedia>`
-    SELECT id, notebook_id, status
+    SELECT id, notebook_id, kind, status
     FROM media
     WHERE id = ${claim.mediaId}
     FOR UPDATE
@@ -178,6 +183,18 @@ async function finalizeMediaDelete(
   return { outcome: 'DELETED' };
 }
 
+// 隔离原件使用同一数据库 UUID 的固定键。图片无论正式对象和缩略图是否已
+// 写入媒体行，都按固定键一并删除，以覆盖处理取消后的残留；全部成功后才
+// 允许写回删除终态。重复删除沿用对象存储的幂等 DELETE。
+async function deleteMediaObjects(media: LockedMedia): Promise<void> {
+  await deleteQuarantineObject(media.notebook_id, media.id);
+  if (media.kind !== 'IMAGE') {
+    return;
+  }
+  await deleteImageObject(media.notebook_id, media.id);
+  await deleteImageThumbnailObject(media.notebook_id, media.id);
+}
+
 // 处理一条已领取的 DELETE_MEDIA 任务。删除对象用锁后复核到的数据库 UUID；
 // 预计可重试的失败交给已有有限重试与终态告警结果，其余异常直接向上抛出。
 export async function executeMediaDeleteJob(
@@ -196,10 +213,7 @@ export async function executeMediaDeleteJob(
   }
 
   try {
-    await deleteQuarantineObject(
-      target.media.notebook_id,
-      target.media.id,
-    );
+    await deleteMediaObjects(target.media);
   } catch (error) {
     if (error instanceof ApiError && error.code === 'SERVICE_UNAVAILABLE') {
       return failMediaDeleteAttempt(database, claim);
