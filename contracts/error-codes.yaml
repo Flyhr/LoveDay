@@ -11,6 +11,16 @@ version: 1
 # 未绑定 READY 媒体自首次就绪满 7 天即不能绑定，返回 404 NOT_FOUND。两者自截止时刻起立即退出
 # 上传人日常配额计算，不依赖后台任务；后台只清理未引用对象，不重复释放。已受理并处于 PROCESSING
 # 的媒体不受预留截止限制；已成功的 complete 或绑定请求按幂等键重放原结果，不受截止影响。
+# GET /media/{id}、POST /media/{id}/complete、DELETE /media/{id} 分别使用独立桶，按账号每分钟 120、60、60 次限流，含重试。
+# GET /media/{id} 的未绑定 DELETING 仅仍有访问资格的上传人可查询，DELETED 返回 404 NOT_FOUND。
+# complete 与 delete 的幂等记录保留 30 天；同键同请求先复核上传人和可写本权限，成功重放原 202，换新键提交旧版本返回 409 VERSION_CONFLICT。
+# 取消换新键提交当前版本且媒体已处于 DELETING 或 DELETED 时返回 409 MEDIA_STATE_CONFLICT，不重复清理。
+# complete 仅上传人可在可写本执行；初始化已预留配额，确认时不再核额。
+# 核对实际对象时先判大小：对象存在且超过该类单文件上限返回 413 FILE_TOO_LARGE；对象未到或未超限但大小/声明类型不符、checksum 不符返回 409 MEDIA_STATE_CONFLICT，并保留原预留。
+# 依赖不可用返回 503 SERVICE_UNAVAILABLE。受理在同一事务递增版本、转 PROCESSING 并提交唯一 VALIDATE_MEDIA。
+# 取消含 PROCESSING，仅上传人可在可写本执行；未引用且不在回收站才可取消，墓碑引用也返回 409 MEDIA_IN_USE。
+# 转 DELETING 时立即且仅一次释放日常配额并排队唯一 DELETE_MEDIA；迟到的 VALIDATE_MEDIA 结果不得回写，
+# DELETE_MEDIA 等已签发上传链接失效并复核引用后清理，最多 5 次递增退避，最终失败保留记录并告警。
 # POST /media 按上传账号独立限流，每分钟 60 次，含重试。幂等记录保留 30 天，不保存签名 URL。
 # 同键同请求先复核写权限，失去权限返回 404 NOT_FOUND。有效 RESERVED 预留复用原媒体 ID，重新签发 PUT URL，返回 201，不延长预留、不重复扣减配额。
 # PUT URL 最长有效 900 秒且不得晚于原预留截止时间到期；下载 URL 5 分钟；重试和缩略图变化不续期，首次绑定后停止计时。取消成功或最终处理失败
@@ -49,12 +59,12 @@ codes:
     userAction: 刷新 token；失败则重新登录
   NOT_FOUND:
     httpStatus: 404
-    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）；未绑定 READY 媒体自首次就绪满 7 天后不能再绑定，已满 24 小时预留截止的 RESERVED 也不能再绑定，返回此码
+    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）；未绑定媒体仅上传人可查询或操作，DELETING 仅仍有访问资格的上传人可见，DELETED 查询返回此码；已绑定媒体查询沿用可读日记权限，失去可写本权限返回此码；未绑定 READY 媒体自首次就绪满 7 天后不能再绑定，已满 24 小时预留截止的 RESERVED 也不能再绑定
     retryable: false
     userAction: 返回列表刷新
   VERSION_CONFLICT:
     httpStatus: 409
-    meaning: version 与当前资源不一致
+    meaning: version 与当前资源不一致；媒体 complete 或取消使用新 Idempotency-Key 提交旧 version 时也返回此码
     retryable: true
     userAction: 重新加载后合并再提交
   ORIGINAL_ENTRY_UNAVAILABLE:
@@ -74,17 +84,17 @@ codes:
     userAction: 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体；文字阶段省略 replaceMedia 或传 false
   MEDIA_IN_USE:
     httpStatus: 409
-    meaning: 媒体已被日记引用，不能删除
+    meaning: 媒体已被日记引用，不能删除；包括引用日记已软删除、仍在 30 天墓碑期的情况
     retryable: false
     userAction: 先解除引用（墓碑期需等待 purge）
   MEDIA_STATE_CONFLICT:
     httpStatus: 409
-    meaning: 当前上传状态不允许该操作。上传初始化同键同请求重试时，原预留已过期或媒体状态不再是 RESERVED。仍为 RESERVED 的预留自创建满 24 小时后也不能 complete。已受理的 PROCESSING 媒体不受预留截止限制，已成功的 complete 同键同请求重放原结果
+    meaning: 当前上传状态不允许该操作。上传初始化同键同请求重试时，原预留已过期或媒体状态不再是 RESERVED；仍为 RESERVED 的预留自创建满 24 小时后也不能 complete；complete 时对象未到、对象大小或声明类型与初始化不符、SHA-256 不匹配也返回此码，并保留原预留和截止时间；取消时换新键提交当前版本且媒体已处于 DELETING 或 DELETED 也返回此码，不重复清理。已受理的 PROCESSING 媒体不受预留截止限制，已成功的 complete 同键同请求重放原结果
     retryable: false
-    userAction: 重新初始化上传
+    userAction: 在原预留期限内重新上传；已过截止或状态不允许时重新初始化上传，已进入删除流程时不重复取消
   IDEMPOTENCY_CONFLICT:
     httpStatus: 409
-    meaning: 相同 Idempotency-Key 对应不同请求（含注册、首次 413 后换请求体及编辑 replaceMedia 意图变化）
+    meaning: 相同 Idempotency-Key 对应不同请求（含注册、首次 413 后换请求体、编辑 replaceMedia 意图变化及媒体 complete/取消的不同请求）
     retryable: false
     userAction: 换新键或复用原请求
   CONFIRMATION_INVALID:
@@ -99,12 +109,12 @@ codes:
     userAction: 待已有活跃关系解绑后再接受有效邀请
   FILE_TOO_LARGE:
     httpStatus: 413
-    meaning: 附件超过该类型的单文件大小上限（恰好等于上限通过）
+    meaning: 附件超过该类型的单文件大小上限（恰好等于上限通过）；complete 时以实际对象大小为准，超过该 kind 上限返回此码
     retryable: false
     userAction: 压缩或更换文件
   QUOTA_EXCEEDED:
     httpStatus: 413
-    meaning: 账号日常存储配额不足；按每个媒体原始上传字节数计一次，恰好等于上限可用，超出才返回；上传取消成功或媒体最终处理失败时立即且仅一次释放日常配额，重试中的暂时失败、缩略图失败和整篇日记 30 天墓碑期不释放。仍为 RESERVED 的预留满 24 小时、未绑定 READY 满 7 天时，自截止时刻起立即退出日常配额计算，即使后台尚未清理也不占额度；已受理 PROCESSING、已绑定、整篇墓碑及回收站不按该规则释放，后台只清理未引用对象且不重复释放。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.dailyStorage
+    meaning: 账号日常存储配额不足；按每个媒体原始上传字节数计一次，恰好等于上限可用，超出才返回；上传初始化已预留配额，complete 不再核额、不返回此码；上传取消成功或媒体最终处理失败时立即且仅一次释放日常配额，重试中的暂时失败、缩略图失败和整篇日记 30 天墓碑期不释放。仍为 RESERVED 的预留满 24 小时、未绑定 READY 满 7 天时，自截止时刻起立即退出日常配额计算，即使后台尚未清理也不占额度；已受理 PROCESSING、已绑定、整篇墓碑及回收站不按该规则释放，后台只清理未引用对象且不重复释放。上限见 openapi.yaml 的 x-mediaPolicy.quotaBytes.dailyStorage
     retryable: false
     userAction: 清理日常媒体（墓碑到期前仍占配额）后重试；已过截止的预留或未绑定媒体不再占配额
   RECYCLE_BIN_QUOTA_EXCEEDED:
@@ -134,7 +144,7 @@ codes:
     userAction: 无法恢复
   RATE_LIMITED:
     httpStatus: 429
-    meaning: 请求频率超限
+    meaning: 请求频率超限；GET /media/{id}、POST /media/{id}/complete、DELETE /media/{id} 分别按账号独立计数，每分钟 120、60、60 次，重试也计入
     retryable: true
     userAction: 按 Retry-After 退避
   INTERNAL_ERROR:
@@ -144,7 +154,7 @@ codes:
     userAction: 指数退避后重试；持续失败上报 requestId
   SERVICE_UNAVAILABLE:
     httpStatus: 503
-    meaning: 数据库、Redis 或对象存储等请求关键依赖暂不可用
+    meaning: 数据库、Redis 或对象存储等请求关键依赖暂不可用；complete 核对对象时对象存储不可用也返回此码
     retryable: true
     userAction: 按 Retry-After 重试
 endpoints:
@@ -382,7 +392,6 @@ endpoints:
   - MEDIA_STATE_CONFLICT
   - IDEMPOTENCY_CONFLICT
   - FILE_TOO_LARGE
-  - QUOTA_EXCEEDED
   - RATE_LIMITED
   - INTERNAL_ERROR
   - SERVICE_UNAVAILABLE
@@ -398,6 +407,7 @@ endpoints:
   - UNAUTHENTICATED
   - NOT_FOUND
   - VERSION_CONFLICT
+  - MEDIA_STATE_CONFLICT
   - MEDIA_IN_USE
   - IDEMPOTENCY_CONFLICT
   - RATE_LIMITED

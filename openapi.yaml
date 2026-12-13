@@ -1860,7 +1860,12 @@ paths:
     post:
       operationId: completeMedia
       summary: 由上传人按版本确认上传，核对对象存在、大小、声明类型和校验和后受理，再由后台校验实际内容。
-      description: version 与当前值一致且状态允许时受理并递增；状态不允许返回 MEDIA_STATE_CONFLICT。仍为 RESERVED 的预留自创建满 24 小时即不能 complete，返回 MEDIA_STATE_CONFLICT；已受理并处于 PROCESSING 的媒体不受此截止限制，已成功的同键同请求在截止后仍重放原结果。截止时刻起媒体立即退出上传人日常配额计算，后台只清理未引用对象且不重复释放。后台处理最终失败（包括实际内容校验失败）时媒体转为 FAILED，并立即且仅一次释放日常配额，complete 不返回 415；处理中的暂时失败和独立缩略图失败不释放配额，缩略图失败只更新 thumbStatus。
+      description: |
+        按账号使用独立桶限流，每分钟 60 次，含重试；超限返回 429 RATE_LIMITED 并携带 Retry-After。
+        仅上传人可在可写日记本确认；非上传人、失去日记本写权限或未知媒体返回 404 NOT_FOUND。同键同请求先复核当前上传人和日记本写权限，仍成立时重放原 202，不重复创建任务或递增版本；失去权限返回 404 NOT_FOUND。幂等记录保留 30 天；相同键对应不同请求返回 409 IDEMPOTENCY_CONFLICT，换新键提交旧 version 返回 409 VERSION_CONFLICT。
+        新请求要求 version 与当前值一致，版本不一致返回 409 VERSION_CONFLICT；媒体状态不是 RESERVED 或预留已满 24 小时截止时返回 409 MEDIA_STATE_CONFLICT。初始化已预留配额，complete 不再核额。complete 只核对对象存在、大小、声明类型和 checksum：对象未到返回 409 MEDIA_STATE_CONFLICT；对象存在时先按实际大小核对该 kind 上限，超过返回 413 FILE_TOO_LARGE；未超限但大小或声明类型与初始化不符、SHA-256 不匹配时返回 409 MEDIA_STATE_CONFLICT，不递增版本、不改变预留截止时间，保留有效预留并允许在原期限内重新上传；对象存储等依赖不可用返回 503 SERVICE_UNAVAILABLE。
+        受理时在同一事务递增 version、转为 PROCESSING 并提交唯一 VALIDATE_MEDIA 任务，返回 202 Media；重复确认不得创建第二个活动任务。complete 不执行实际内容校验，不返回 415；后台 VALIDATE_MEDIA 异步校验实际内容（包括视频编码），最终失败时媒体转为 FAILED 并立即且仅一次释放日常配额。处理中的暂时失败和独立缩略图失败不释放配额，缩略图失败只更新 thumbStatus。
+        仍为 RESERVED 的预留自创建满 24 小时即不能 complete，返回 409 MEDIA_STATE_CONFLICT；已受理并处于 PROCESSING 的媒体不受此截止限制，已成功的同键同请求在截止后仍重放原结果。截止时刻起媒体立即退出上传人日常配额计算，后台只清理未引用对象且不重复释放。
       security:
       - bearerAuth: []
       responses:
@@ -1889,13 +1894,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: VERSION_CONFLICT / MEDIA_STATE_CONFLICT（含满 24 小时未受理的 RESERVED）/ IDEMPOTENCY_CONFLICT
+          description: VERSION_CONFLICT / MEDIA_STATE_CONFLICT（含状态不允许、满 24 小时未受理的 RESERVED，以及对象未到或未超上限但大小/声明类型/checksum 不符）/ IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: FILE_TOO_LARGE / QUOTA_EXCEEDED；日常配额按媒体原始上传字节数计一次，上限见 x-mediaPolicy.quotaBytes.dailyStorage，恰好等于上限可用，超出才返回；已过 24 小时截止的预留不再占用日常配额。
+          description: FILE_TOO_LARGE；complete 按实际对象大小核对该 kind 上限，超过才返回；初始化已预留配额，complete 不再核额。
           content:
             application/json:
               schema:
@@ -1927,7 +1932,10 @@ paths:
     get:
       operationId: getMedia
       summary: 上传人可查询待绑定媒体。已绑定媒体的查询沿用可读日记的权限。回收站条目返回 404。
-      description: 未绑定媒体自首次进入 READY 起保留 7 天；满 7 天即不能绑定，绑定请求返回 404 NOT_FOUND；满 24 小时的 RESERVED 同样不能再绑定。处理耗时不占用这 7 天，重试和缩略图变化不续期；首次绑定后停止计时。满 7 天后媒体立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。清理前查询仍可能返回该记录，但不表示仍可绑定。
+      description: |
+        按账号使用独立桶限流，每分钟 120 次，含重试；超限返回 429 RATE_LIMITED 并携带 Retry-After。
+        未绑定媒体仅上传人可查询，处于 DELETING 时仅仍有访问资格的上传人可见；已绑定媒体的查询沿用可读日记的权限。未获授权、DELETED 状态或回收站条目统一返回 404 NOT_FOUND。查询只读，不递增版本、不延长保留期，也不恢复绑定资格。
+        未绑定媒体自首次进入 READY 起保留 7 天；满 7 天即不能绑定，绑定请求返回 404 NOT_FOUND；满 24 小时的 RESERVED 同样不能再绑定。处理耗时不占用这 7 天，重试和缩略图变化不续期；首次绑定后停止计时。满 7 天后媒体立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。清理前查询仍可能返回该记录，但不表示仍可绑定。
       security:
       - bearerAuth: []
       responses:
@@ -1950,7 +1958,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: NOT_FOUND
+          description: NOT_FOUND；未绑定媒体仅上传人可查询，DELETING 仅仍有访问资格的上传人可见，DELETED 返回此码；已绑定媒体失去可读权限或回收站条目同样返回此码。
           content:
             application/json:
               schema:
@@ -1979,7 +1987,13 @@ paths:
     delete:
       operationId: deleteMedia
       summary: 上传人按版本取消或删除可写日记本中的未引用媒体。已引用媒体返回 409；回收站条目返回 404。
-      description: version 与当前值一致且未被引用时受理并递增；已引用返回 MEDIA_IN_USE。取消成功立即且仅一次释放日常配额，后台随后清理未引用对象；重复取消或清理不重复释放。已过预留或未绑定保留截止的媒体不再计入日常配额，取消或清理不重复释放。同键同请求在访问资格仍成立时重放原结果，不重复创建清理任务或释放额度。
+      description: |
+        按账号使用独立桶限流，每分钟 60 次，含重试；超限返回 429 RATE_LIMITED 并携带 Retry-After。
+        仅上传人可在可写日记本取消或删除未引用媒体，取消范围包含 RESERVED、PROCESSING、READY 和 FAILED；未引用且不在回收站才可受理。非上传人、失去日记本写权限、未知媒体或回收站条目统一返回 404 NOT_FOUND。
+        媒体被任一 entry_media 引用时返回 409 MEDIA_IN_USE，包括引用它的日记已软删除、仍在 30 天墓碑期的情况；此时不取消、不删除对象、不释放配额。新请求版本不一致返回 409 VERSION_CONFLICT。
+        同键同请求先复核当前上传人和日记本写权限，仍成立时重放原 202，不重复创建清理任务或释放配额；失去权限返回 404 NOT_FOUND。幂等记录保留 30 天；相同键对应不同请求返回 409 IDEMPOTENCY_CONFLICT，换新键提交旧 version 返回 409 VERSION_CONFLICT，提交当前 version 且媒体已处于 DELETING 或 DELETED 返回 409 MEDIA_STATE_CONFLICT，不重复创建清理任务或释放配额。
+        受理时在同一事务递增 version、转为 DELETING、立即且仅一次释放日常配额，并提交唯一 DELETE_MEDIA 任务。取消后不再签发上传链接，也不接受新的 complete 请求；已签发的 PUT URL 到期前不提前删除对象，DELETE_MEDIA 等待链接失效并考虑在途上传，删除前再次复核引用。迟到的 VALIDATE_MEDIA 结果不得改变 DELETING 或 DELETED 状态。
+        清理任务最多执行 5 次，逐次延长重试间隔；最终失败保留媒体和任务记录并告警。已过预留或未绑定保留截止的媒体不再计入日常配额，取消或清理不重复释放。
       security:
       - bearerAuth: []
       responses:
@@ -2008,7 +2022,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: VERSION_CONFLICT / MEDIA_IN_USE / IDEMPOTENCY_CONFLICT
+          description: VERSION_CONFLICT / MEDIA_STATE_CONFLICT（当前版本已处于 DELETING 或 DELETED）/ MEDIA_IN_USE（含墓碑引用）/ IDEMPOTENCY_CONFLICT
           content:
             application/json:
               schema:
