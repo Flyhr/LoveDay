@@ -2,6 +2,10 @@ import { AwsClient } from 'aws4fetch';
 import { z } from 'zod';
 import { serviceUnavailable } from '../common/api-error';
 import {
+  imageObjectKey,
+  imageThumbnailObjectKey,
+} from './media-download-signer';
+import {
   pathStyleObjectUrl,
   s3BucketSchema,
   s3RegionSchema,
@@ -21,6 +25,24 @@ export async function deleteQuarantineObject(
   notebookId: string,
   mediaId: string,
 ): Promise<void> {
+  await deleteObject(quarantineObjectKey(notebookId, mediaId));
+}
+
+export async function deleteImageObject(
+  notebookId: string,
+  mediaId: string,
+): Promise<void> {
+  await deleteObject(imageObjectKey(notebookId, mediaId));
+}
+
+export async function deleteImageThumbnailObject(
+  notebookId: string,
+  mediaId: string,
+): Promise<void> {
+  await deleteObject(imageThumbnailObjectKey(notebookId, mediaId));
+}
+
+async function deleteObject(objectKey: string): Promise<void> {
   const config = deleteConfig.safeParse(process.env);
   if (!config.success) {
     throw serviceUnavailable();
@@ -33,10 +55,7 @@ export async function deleteQuarantineObject(
     region: config.data.S3_REGION,
     retries: 0,
   });
-  const url = pathStyleObjectUrl(
-    config.data.S3_BUCKET,
-    quarantineObjectKey(notebookId, mediaId),
-  );
+  const url = pathStyleObjectUrl(config.data.S3_BUCKET, objectKey);
 
   let response: Response;
   try {
