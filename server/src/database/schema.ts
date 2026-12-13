@@ -8,7 +8,9 @@ export type JobKind =
   | 'DELETE_MEDIA'
   | 'EXPORT_ACCOUNT'
   | 'DELETE_ACCOUNT'
-  | 'SEND_EMAIL';
+  | 'SEND_EMAIL'
+  | 'THUMBNAIL_MEDIA'
+  | 'CLEANUP_QUARANTINE';
 
 export type JobStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
 

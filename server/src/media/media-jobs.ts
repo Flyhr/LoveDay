@@ -4,7 +4,9 @@ import type { Database } from '../database/schema';
 
 type MediaJobToEnqueue =
   | { kind: 'VALIDATE_MEDIA' }
-  | { kind: 'DELETE_MEDIA'; runAfter: Date };
+  | { kind: 'DELETE_MEDIA'; runAfter: Date }
+  | { kind: 'THUMBNAIL_MEDIA' }
+  | { kind: 'CLEANUP_QUARANTINE'; runAfter: Date };
 
 export async function enqueueMediaJob(
   transaction: Transaction<Database>,
@@ -23,7 +25,7 @@ export async function enqueueMediaJob(
       status: 'PENDING',
       attempts: 0,
       run_after:
-        job.kind === 'DELETE_MEDIA'
+        job.kind === 'DELETE_MEDIA' || job.kind === 'CLEANUP_QUARANTINE'
           ? job.runAfter
           : sql<Date>`statement_timestamp()`,
       locked_until: null,
