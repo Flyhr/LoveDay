@@ -8,6 +8,7 @@
     "start": "node dist/main.js",
     "worker:email": "node dist/email/email-worker.js",
     "worker:media-delete": "node dist/media/media-delete-worker.js",
+    "worker:media-image": "node dist/media/media-image-worker.js",
     "migrate": "node dist/migrations/run.js"
   },
   "dependencies": {
