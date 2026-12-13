@@ -14,7 +14,7 @@ export type ImageCleanupExecutionResult =
   | { outcome: 'LEASE_LOST' }
   | { outcome: 'STATE_CONFLICT' };
 
-type CleanupMode = 'READY' | 'FAILED';
+export type ImageCleanupMode = 'READY' | 'FAILED' | 'LATE_RESIDUE';
 
 type CleanupPlan =
   | {
@@ -23,6 +23,7 @@ type CleanupPlan =
       deleteThumbnailResidue: boolean;
     }
   | { outcome: 'FAILED'; media: MediaTable }
+  | { outcome: 'LATE_RESIDUE'; media: MediaTable }
   | { outcome: 'LEASE_LOST' }
   | { outcome: 'STATE_CONFLICT' };
 
@@ -52,6 +53,11 @@ export async function executeImageCleanup(
     if (plan.deleteThumbnailResidue) {
       await deleteImageThumbnailObject(plan.media.notebook_id, plan.media.id);
     }
+  } else if (plan.outcome === 'LATE_RESIDUE') {
+    // 迟到 PUT 交接只清理固定键上的正式图片与缩略图残留。隔离原件及其
+    // 取消/过期宽限仍由 DELETE_MEDIA 负责，这里不能提前删除。
+    await deleteImageObject(plan.media.notebook_id, plan.media.id);
+    await deleteImageThumbnailObject(plan.media.notebook_id, plan.media.id);
   } else {
     // 媒体最终校验失败后保留原 object_key 供查询，但正式图片与缩略图都从未
     // 发布。三类固定键都可能存在残留；只有完全没有引用时才允许删除，且
@@ -66,7 +72,7 @@ export async function executeImageCleanup(
     if (!media) {
       return 'LEASE_LOST' as const;
     }
-    if (cleanupMode(media) === undefined) {
+    if (imageCleanupMode(media) === undefined) {
       return 'STATE_CONFLICT' as const;
     }
 
@@ -90,30 +96,38 @@ async function planCleanup(
     return { outcome: 'LEASE_LOST' };
   }
 
-  const mode = cleanupMode(media);
+  const mode = imageCleanupMode(media);
   if (mode === undefined) {
     return { outcome: 'STATE_CONFLICT' };
   }
 
-  if (mode === 'FAILED') {
-    if (!(await hasNoEntryReferences(transaction, media))) {
-      return { outcome: 'STATE_CONFLICT' };
-    }
-    return { outcome: 'FAILED', media };
+  if (mode === 'READY') {
+    const deleteThumbnailResidue =
+      media.thumb_status === 'FAILED' &&
+      media.thumbnail_key === null &&
+      (await hasNoEntryReferences(transaction, media));
+
+    return { outcome: 'READY', media, deleteThumbnailResidue };
   }
 
-  const deleteThumbnailResidue =
-    media.thumb_status === 'FAILED' &&
-    media.thumbnail_key === null &&
-    (await hasNoEntryReferences(transaction, media));
-
-  return { outcome: 'READY', media, deleteThumbnailResidue };
+  // FAILED 与迟到 PUT 交接（DELETING/DELETED）都只能在完全没有引用时
+  // 删除固定键残留；引用判断包含只由墓碑日记留下的 entry_media 记录。
+  if (!(await hasNoEntryReferences(transaction, media))) {
+    return { outcome: 'STATE_CONFLICT' };
+  }
+  if (mode === 'FAILED') {
+    return { outcome: 'FAILED', media };
+  }
+  return { outcome: 'LATE_RESIDUE', media };
 }
 
-// 与 media-image-retry.ts 的可重试状态保持一致：媒体最终失败，或正式图片
-// READY 且缩略图已经 READY 或最终 FAILED。缩略图 PENDING 时隔离原件仍需
-// 供缩略图任务读取，不能清理。
-function cleanupMode(media: MediaTable): CleanupMode | undefined {
+// 执行、失败重试和过期租约恢复共用这一状态判断：媒体最终失败，正式图片
+// READY 且缩略图已经 READY 或最终 FAILED，或已进入取消/过期删除流程
+// （DELETING/DELETED），其固定键可能留有迟到 PUT 交接的正式图片或缩略图。
+// 缩略图 PENDING 时隔离原件仍需供缩略图任务读取，不能清理。
+export function imageCleanupMode(
+  media: MediaTable,
+): ImageCleanupMode | undefined {
   if (media.status === 'FAILED') {
     return 'FAILED';
   }
@@ -122,6 +136,9 @@ function cleanupMode(media: MediaTable): CleanupMode | undefined {
     (media.thumb_status === 'READY' || media.thumb_status === 'FAILED')
   ) {
     return 'READY';
+  }
+  if (media.status === 'DELETING' || media.status === 'DELETED') {
+    return 'LATE_RESIDUE';
   }
   return undefined;
 }

@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database, JobStatus, MediaTable } from '../database/schema';
+import { imageCleanupMode } from './media-image-cleanup';
 import {
   imageJobAttemptLimit,
   lockImageJob,
@@ -137,9 +138,11 @@ export async function failImageAttempt(
 
 // 恢复 IMAGE 媒体三类处理任务的过期或空租约 RUNNING。候选只在锁外读取，
 // 每个候选单独开启事务，按“媒体 → 任务”顺序加锁后复核；任务已被重新领取、
-// 媒体已取消/过期、进入回收站或数据库时间尚未到期时直接跳过。达到总次数
-// 上限的任务复用结果模块写为终态，其余按旧租约到期时间（空租约以当前
-// 数据库时间）计算退避后回到 PENDING，恢复本身不改写 attempts。
+// 媒体状态不再允许该任务类型、进入回收站或数据库时间尚未到期时直接跳过。
+// 清理任务在 DELETING/DELETED 仍可恢复，避免迟到交接任务以旧状态长期占据
+// 每批候选的头部。达到总次数上限的任务复用结果模块写为终态，其余按旧租约
+// 到期时间（空租约以当前数据库时间）计算退避后回到 PENDING，恢复本身不改写
+// attempts。
 export async function recoverExpiredImageJobs(
   database: Kysely<Database>,
 ): Promise<MediaImageRecoveryResult> {
@@ -367,8 +370,9 @@ async function failTerminally(
 }
 
 // 只有媒体仍处于该任务可以安全处理的业务状态时才允许重试或终态写回。
-// DELETING/DELETED 表示已取消或已过期清理；READY 且缩略图仍 PENDING 时
-// 隔离原件还要供缩略图重试读取，不能提前执行清理。
+// 清理任务与执行器共用 imageCleanupMode：除 READY、FAILED 外，取消或过期
+// 后迟到 PUT 交接产生的 DELETING/DELETED 媒体也只清理正式图片和缩略图残留；
+// READY 且缩略图仍 PENDING 时隔离原件还要供缩略图重试读取，不能提前清理。
 function mediaAllowsAttempt(
   kind: ImageJobKind,
   media: MediaTable,
@@ -379,11 +383,7 @@ function mediaAllowsAttempt(
   if (kind === 'THUMBNAIL_MEDIA') {
     return media.status === 'READY' && media.thumb_status === 'PENDING';
   }
-  return (
-    media.status === 'FAILED' ||
-    (media.status === 'READY' &&
-      (media.thumb_status === 'READY' || media.thumb_status === 'FAILED'))
-  );
+  return imageCleanupMode(media) !== undefined;
 }
 
 function retryDelaySeconds(kind: ImageJobKind, attempts: number): number {
