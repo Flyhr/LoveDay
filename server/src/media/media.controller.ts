@@ -24,6 +24,7 @@ export class MediaController {
   constructor(private readonly media: MediaService) {}
 
   @Get(':id')
+  @Header('Cache-Control', 'no-store')
   get(
     @Headers('authorization') authorization: string | undefined,
     @Param() params: MediaIdParamDto,

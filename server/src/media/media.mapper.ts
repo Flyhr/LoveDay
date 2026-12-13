@@ -25,7 +25,7 @@ const SAFE_FAILURE_CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 // 只映射 OpenAPI Media 的 16 个字段。kind/status/size/version 等不变式由
 // schema.sql、入口声明校验和类型保证，这里不重复校验；也不展开数据库行，
-// 避免上传人、对象键、摘要或缩略图键进入响应。缩略图签名留待 M4-4。
+// 避免上传人、对象键、摘要或缩略图键进入响应。
 export function toMedia(row: MediaRow): Media {
   return {
     notebookId: row.notebook_id,

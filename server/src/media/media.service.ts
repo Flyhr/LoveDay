@@ -7,7 +7,11 @@ import { DatabaseService } from '../database/database.service';
 import { cancelMediaUpload } from './media-cancel';
 import { completeMediaUpload } from './media-complete';
 import { validateMediaDeclaration } from './media-declaration';
-import { imageObjectKey, signMediaDownload } from './media-download-signer';
+import {
+  imageObjectKey,
+  imageThumbnailObjectKey,
+  signMediaDownload,
+} from './media-download-signer';
 import { initMediaUpload } from './media-init';
 import { toMedia } from './media.mapper';
 import { readableMediaQuery } from './media-query';
@@ -37,7 +41,30 @@ export class MediaService {
       if (!row) {
         throw notFound();
       }
-      return toMedia(row);
+
+      const media = toMedia(row);
+      // 正式图片与缩略图键均由日记本和媒体 UUID 派生；任一不符或已过
+      // 未绑定保留期时不签发缩略图链接，其余字段仍按普通详情返回。
+      if (
+        row.kind !== 'IMAGE' ||
+        row.status !== 'READY' ||
+        row.unbound_expired ||
+        row.thumb_status !== 'READY' ||
+        row.object_key !== imageObjectKey(row.notebook_id, row.id) ||
+        row.thumbnail_key !== imageThumbnailObjectKey(row.notebook_id, row.id)
+      ) {
+        return media;
+      }
+
+      const thumbnail = await signMediaDownload(
+        {
+          notebookId: row.notebook_id,
+          mediaId: row.id,
+          kind: 'thumbnail',
+        },
+        new Date(),
+      );
+      return { ...media, thumbnailUrl: thumbnail.downloadUrl };
     } catch (error) {
       rethrowDependencyError(error);
     }
