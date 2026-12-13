@@ -1,11 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { AuthRateLimitService } from '../auth/auth-rate-limit.service';
 import { AuthService } from '../auth/auth.service';
+import { notFound } from '../common/api-error';
 import { rethrowDependencyError } from '../common/database-error';
 import { DatabaseService } from '../database/database.service';
 import { validateMediaDeclaration } from './media-declaration';
 import { initMediaUpload } from './media-init';
-import type { MediaInitDto } from './media.dto';
+import { toMedia } from './media.mapper';
+import { readableMediaQuery } from './media-query';
+import type { Media, MediaInitDto } from './media.dto';
 
 @Injectable()
 export class MediaService {
@@ -14,6 +17,28 @@ export class MediaService {
     private readonly auth: AuthService,
     private readonly rateLimit: AuthRateLimitService,
   ) {}
+
+  async get(
+    authorization: string | undefined,
+    mediaId: string,
+  ): Promise<Media> {
+    try {
+      const identity = await this.auth.authenticate(authorization);
+      await this.rateLimit.consumeMediaGet(identity.userId);
+
+      const row = await readableMediaQuery(
+        this.database.db,
+        identity.userId,
+        mediaId,
+      ).executeTakeFirst();
+      if (!row) {
+        throw notFound();
+      }
+      return toMedia(row);
+    } catch (error) {
+      rethrowDependencyError(error);
+    }
+  }
 
   async init(
     authorization: string | undefined,

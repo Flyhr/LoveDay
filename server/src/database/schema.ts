@@ -73,8 +73,13 @@ export interface MediaTable {
   display_name: string | null;
   object_key: string;
   checksum_sha256: Buffer;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
   thumb_status: 'PENDING' | 'READY' | 'FAILED' | 'NOT_APPLICABLE';
+  thumb_failure_code: string | null;
   status: 'RESERVED' | 'PROCESSING' | 'READY' | 'FAILED' | 'DELETING' | 'DELETED';
+  failure_code: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;

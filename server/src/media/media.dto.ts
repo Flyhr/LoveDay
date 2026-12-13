@@ -36,3 +36,39 @@ export const mediaInitSchema = z
   );
 
 export class MediaInitDto extends createZodDto(mediaInitSchema) {}
+
+export type MediaKind = 'IMAGE' | 'AUDIO' | 'VIDEO' | 'FILE';
+export type MediaStatus =
+  | 'RESERVED'
+  | 'PROCESSING'
+  | 'READY'
+  | 'FAILED'
+  | 'DELETING'
+  | 'DELETED';
+export type MediaThumbStatus = 'PENDING' | 'READY' | 'FAILED' | 'NOT_APPLICABLE';
+
+// GET 与后续 202 响应用同一显式字段集，禁止直接展开数据库行。
+export interface Media {
+  notebookId: string;
+  id: string;
+  kind: MediaKind;
+  mimeType: string;
+  sizeBytes: number;
+  displayName: string | null;
+  status: MediaStatus;
+  version: number;
+  failureCode: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+  thumbStatus: MediaThumbStatus;
+  thumbFailureCode: string | null;
+  createdAt: string;
+}
+
+export const mediaIdParamSchema = z.object({
+  id: z.uuid(),
+});
+
+export class MediaIdParamDto extends createZodDto(mediaIdParamSchema) {}
