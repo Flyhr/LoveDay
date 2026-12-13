@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   HttpCode,
   Param,
@@ -28,6 +29,15 @@ export class MediaController {
     @Param() params: MediaIdParamDto,
   ): Promise<Media> {
     return this.media.get(authorization, params.id);
+  }
+
+  @Get(':id/download')
+  @Header('Cache-Control', 'no-store')
+  download(
+    @Headers('authorization') authorization: string | undefined,
+    @Param() params: MediaIdParamDto,
+  ) {
+    return this.media.download(authorization, params.id);
   }
 
   @Post()

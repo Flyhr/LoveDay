@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { AuthRateLimitService } from '../auth/auth-rate-limit.service';
 import { AuthService } from '../auth/auth.service';
-import { notFound } from '../common/api-error';
+import { mediaNotReady, notFound } from '../common/api-error';
 import { rethrowDependencyError } from '../common/database-error';
 import { DatabaseService } from '../database/database.service';
 import { cancelMediaUpload } from './media-cancel';
 import { completeMediaUpload } from './media-complete';
 import { validateMediaDeclaration } from './media-declaration';
+import { imageObjectKey, signMediaDownload } from './media-download-signer';
 import { initMediaUpload } from './media-init';
 import { toMedia } from './media.mapper';
 import { readableMediaQuery } from './media-query';
@@ -37,6 +38,46 @@ export class MediaService {
         throw notFound();
       }
       return toMedia(row);
+    } catch (error) {
+      rethrowDependencyError(error);
+    }
+  }
+
+  async download(
+    authorization: string | undefined,
+    mediaId: string,
+  ): Promise<{ downloadUrl: string; expiresIn: number }> {
+    try {
+      const identity = await this.auth.authenticate(authorization);
+      await this.rateLimit.consumeMediaDownload(identity.userId);
+
+      const row = await readableMediaQuery(
+        this.database.db,
+        identity.userId,
+        mediaId,
+      ).executeTakeFirst();
+      if (!row || row.unbound_expired) {
+        throw notFound();
+      }
+      if (row.status !== 'READY') {
+        throw mediaNotReady();
+      }
+      // 只签正式图片对象；隔离区对象、缩略图和其他种类不在此接口签发。
+      if (
+        row.kind !== 'IMAGE' ||
+        row.object_key !== imageObjectKey(row.notebook_id, row.id)
+      ) {
+        throw notFound();
+      }
+
+      return await signMediaDownload(
+        {
+          notebookId: row.notebook_id,
+          mediaId: row.id,
+          kind: 'original',
+        },
+        new Date(),
+      );
     } catch (error) {
       rethrowDependencyError(error);
     }
