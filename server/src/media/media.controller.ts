@@ -6,11 +6,13 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   Media,
   MediaIdParamDto,
   MediaInitDto,
+  MediaVersionQueryDto,
   parseMediaIdempotencyKey,
 } from './media.dto';
 import { MediaService } from './media.service';
@@ -37,6 +39,22 @@ export class MediaController {
     return this.media.init(
       authorization,
       body,
+      parseMediaIdempotencyKey(idempotencyKey),
+    );
+  }
+
+  @Post(':id/complete')
+  @HttpCode(202)
+  complete(
+    @Headers('authorization') authorization: string | undefined,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Param() params: MediaIdParamDto,
+    @Query() query: MediaVersionQueryDto,
+  ): Promise<Media> {
+    return this.media.complete(
+      authorization,
+      params.id,
+      query.version,
       parseMediaIdempotencyKey(idempotencyKey),
     );
   }
