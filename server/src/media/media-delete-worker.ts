@@ -13,7 +13,10 @@ import {
   executeMediaDeleteJob,
   type MediaDeleteExecutionResult,
 } from './media-delete-execution';
-import { expireReservedMedia } from './media-expiration';
+import {
+  expireReservedMedia,
+  expireUnboundReadyImages,
+} from './media-expiration';
 
 const POLL_INTERVAL_MS = 1_000;
 const ERROR_SLEEP_MS = 5_000;
@@ -84,6 +87,14 @@ export class MediaDeleteWorker {
       this.log.info(
         { expired: expiration.expired },
         'expired media reservations moved to deleting',
+      );
+    }
+
+    const imageExpiration = await expireUnboundReadyImages(this.database);
+    if (imageExpiration.expired > 0) {
+      this.log.info(
+        { expired: imageExpiration.expired },
+        'expired unbound ready images moved to deleting',
       );
     }
   }

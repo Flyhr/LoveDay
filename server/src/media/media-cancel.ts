@@ -8,6 +8,7 @@ import {
   lockMediaMutation,
   saveMediaMutationResult,
 } from './media-mutation';
+import { stopMediaProcessingJobs } from './media-processing-stop';
 import type { Media } from './media.dto';
 
 // 取消上传与后续 DELETE /media/:id 共用。单个事务内先按已提交的
@@ -90,19 +91,9 @@ export async function cancelMediaUpload(
       throw mediaStateConflict();
     }
 
-    // 待执行或运行中的校验都要终止并清空租约，避免迟到的校验结果再改状态。
-    // 复用已有 FAILED 状态，不新增任务状态枚举。
-    await transaction
-      .updateTable('jobs')
-      .set({
-        status: 'FAILED',
-        locked_until: null,
-        last_error_code: 'MEDIA_CANCELLED',
-      })
-      .where('media_id', '=', media.id)
-      .where('kind', '=', 'VALIDATE_MEDIA')
-      .where('status', 'in', ['PENDING', 'RUNNING'])
-      .execute();
+    // 终止同媒体仍活跃的校验、缩略图和隔离清理任务并清空租约，避免迟到的
+    // 结果再改状态。复用已有 FAILED 状态，不新增任务状态枚举。
+    await stopMediaProcessingJobs(transaction, media.id);
 
     // 物理删除最早在「取消时刻 + 15 分钟」与「预留创建 + 24 小时」中
     // 较早的时刻再加 15 分钟执行；已是过去时间则任务可立即领取。
