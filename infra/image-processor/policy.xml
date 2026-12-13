@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policymap [
+  <!ELEMENT policymap (policy)*>
+  <!ATTLIST policymap xmlns CDATA #FIXED "">
+  <!ELEMENT policy EMPTY>
+  <!ATTLIST policy xmlns CDATA #FIXED "">
+  <!ATTLIST policy domain NMTOKEN #REQUIRED>
+  <!ATTLIST policy name NMTOKEN #IMPLIED>
+  <!ATTLIST policy pattern CDATA #IMPLIED>
+  <!ATTLIST policy rights NMTOKEN #IMPLIED>
+  <!ATTLIST policy stealth NMTOKEN #IMPLIED>
+  <!ATTLIST policy value CDATA #IMPLIED>
+]>
+<!--
+  Dedicated ImageMagick 7 policy for the LoveDay image-processor container.
+
+  The container reads one input image from stdin ("-") and writes one output
+  image to stdout ("format:-"). It is not a general-purpose ImageMagick CLI:
+  only JPEG, PNG, WebP, and HEIC/HEIF decode plus JPEG, PNG, and WebP encode
+  are allowed. Rules are processed in order; the last matching policy wins.
+-->
+<policymap>
+  <policy domain="Undefined" rights="none"/>
+
+  <!-- Product ceiling is 100 MP. The host checks the real header and pixel
+       count before invoking; these policy values are defense in depth.
+       Q16 RGBA at 100 MP is about 800 MiB, so the host must give the
+       container at least 2 GiB of memory and a size-limited writable /tmp. -->
+  <policy domain="resource" name="thread" value="2"/>
+  <policy domain="resource" name="time" value="120"/>
+  <policy domain="resource" name="file" value="256"/>
+  <policy domain="resource" name="memory" value="512MiB"/>
+  <policy domain="resource" name="map" value="512MiB"/>
+  <policy domain="resource" name="area" value="100MP"/>
+  <policy domain="resource" name="disk" value="768MiB"/>
+  <policy domain="resource" name="list-length" value="8"/>
+  <policy domain="resource" name="width" value="100KP"/>
+  <policy domain="resource" name="height" value="100KP"/>
+  <policy domain="resource" name="temporary-path" value="/tmp"/>
+
+  <!-- Keep only the stdin/stdout path. ImageMagick handles "-" directly as
+       stdin/stdout; "fd:" is not part of this contract and stays denied. -->
+  <policy domain="path" rights="none" pattern="@*"/>
+  <policy domain="path" rights="none" pattern="|*"/>
+  <policy domain="path" rights="none" pattern="*../*"/>
+  <policy domain="path" rights="none" pattern="/etc/*"/>
+  <policy domain="path" rights="none" pattern="/proc/*"/>
+  <policy domain="path" rights="none" pattern="/sys/*"/>
+  <policy domain="path" rights="none" pattern="/root/*"/>
+  <policy domain="path" rights="none" pattern="/home/*"/>
+  <policy domain="path" rights="none" pattern="/run/*"/>
+  <policy domain="path" rights="none" pattern="/var/run/*"/>
+  <policy domain="path" rights="none" pattern="[Ff][Dd]:*"/>
+  <policy domain="path" rights="read|write" pattern="-"/>
+
+  <!-- No external programs, loadable filters, or scripting/URL/video modules. -->
+  <policy domain="delegate" rights="none" pattern="*"/>
+  <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="module" rights="none" pattern="{MSL,URL,VIDEO}"/>
+
+  <!-- Smallest still-image coder allowlist. HEIC/HEIF are decode-only;
+       the container never encodes HEVC. Deny first, allow last. -->
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read" pattern="{HEIC,HEIF}"/>
+  <policy domain="coder" rights="read|write" pattern="{JPEG,PNG,WEBP}"/>
+
+  <!-- ImageMagick 7.1.1-43 supported hardening knobs. -->
+  <policy domain="system" name="shred" value="1"/>
+  <policy domain="system" name="memory-map" value="anonymous"/>
+  <policy domain="system" name="max-memory-request" value="1GiB"/>
+  <policy domain="system" name="max-profile-size" value="20MiB"/>
+  <policy domain="cache" name="memory-map" value="anonymous"/>
+</policymap>

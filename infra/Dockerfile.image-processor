@@ -1,0 +1,47 @@
+# Stateless offline image codec for LoveDay media processing.
+#
+# Build from the repository root. The build context is intentionally
+# infra/image-processor/ (policy.xml only), not infra/ or the repository root,
+# so infra/.env and other local files are never sent to the Docker daemon.
+#
+#   docker build -f infra/Dockerfile.image-processor \
+#     -t loveday-image-processor:local infra/image-processor/
+#
+# Runtime contract: raw image bytes on stdin, processed image bytes on stdout.
+# The host worker must add the mandatory isolation flags documented in
+# DECISIONS.md: --network none, --read-only, a size-limited /tmp tmpfs,
+# --cap-drop ALL, no host mounts, and no Docker socket.
+#
+# Host-side example:
+#   docker run --rm -i ... loveday-image-processor:local \
+#     - -auto-orient -strip -quality 92 jpeg:- < input.jpg > output.jpg
+
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    HOME=/tmp \
+    TMPDIR=/tmp \
+    MAGICK_TEMPORARY_PATH=/tmp
+
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      imagemagick \
+      libheif-plugin-libde265 \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
+ && groupadd --gid 10001 imageproc \
+ && useradd --uid 10001 --gid 10001 --no-create-home --no-log-init \
+      --home-dir /tmp --shell /usr/sbin/nologin imageproc
+
+COPY policy.xml /etc/ImageMagick-7/policy.xml
+
+RUN chmod 0444 /etc/ImageMagick-7/policy.xml \
+ && /usr/bin/magick -version \
+ && /usr/bin/magick identify -list policy >/dev/null
+
+USER 10001:10001
+WORKDIR /tmp
+
+ENTRYPOINT ["/usr/bin/magick"]
+CMD ["-version"]
