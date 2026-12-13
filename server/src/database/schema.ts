@@ -72,6 +72,7 @@ export interface MediaTable {
   size_bytes: string;
   display_name: string | null;
   object_key: string;
+  thumbnail_key: string | null;
   checksum_sha256: Buffer;
   width: number | null;
   height: number | null;
