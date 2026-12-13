@@ -65,11 +65,16 @@ x-mediaPolicy:
       formats.IMAGE 是上传初始化允许声明的原始格式；READY 图片的 mimeType 为实际正式对象格式。
       JPEG、PNG、WebP 保持原格式；带透明通道的 HEIC、HEIF 转为 PNG 并保留透明度，其余 HEIC、HEIF 转为 JPEG。
       JPEG 重编码质量 92，HEIC/HEIF 转出的 JPEG 同样使用质量 92；纠正方向后保留原始分辨率，清除 EXIF GPS 等敏感元数据。
-      仅支持静态图片，动态 WebP、APNG 等多帧内容不在支持范围；解码最多 100000000 像素（1 亿），上传上限仍为 maxBytes.IMAGE。
+      仅支持静态图片，动态 WebP、APNG 等多帧内容不在支持范围；宽、高各最多 100000 像素，且总像素最多 100000000（1 亿）；上传上限仍为 maxBytes.IMAGE（20 MiB）。以上宽高、总像素和上传上限均为含等号上限，恰好等于允许，超出才失败。
+      正式图片编码后最多 134217728 字节（128 MiB），恰好等于上限允许；超过时异步最终失败，status=FAILED、failureCode=OUTPUT_TOO_LARGE，提示“图片处理后超过 128 MiB，请缩小图片后重新上传”，并立即且仅一次释放日常配额；sizeBytes 仍为原始上传字节数。
+      单边或总像素超限时异步最终失败，status=FAILED、failureCode=PIXEL_LIMIT_EXCEEDED，提示“图片宽高或总像素超过限制，请缩小图片后重新上传”。
+      不得为满足上限丢弃透明度、改用不透明格式、降级为 JPEG 或降低正式图片分辨率。
       缩略图最长边 512px，等比缩小且不放大，输出 WebP，并保留透明度。
       sizeBytes 保持初始化声明的原始上传字节数；图片处理后的正式对象和缩略图不改变该值，也不改变日常配额计量。
     jpegQuality: 92
+    maxDimension: 100000
     maxDecodePixels: 100000000
+    maxOutputBytes: 134217728
     thumbnailMaxEdgePx: 512
     thumbnailFormat: WebP
   quotaBytes:
@@ -2797,7 +2802,7 @@ components:
           type: integer
           minimum: 1
           maximum: 209715200
-          description: 媒体原始上传字节数，图片处理后的正式对象和缩略图不改变该值；初始化声明的格式和大小不因图片处理改变。日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
+          description: 媒体原始上传字节数，图片处理后的正式对象和缩略图不改变该值，处理最终失败时也保留该原始值；初始化声明的格式和大小不因图片处理改变。日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
         displayName: *attachmentDisplayName
         status:
           type: string
@@ -2816,6 +2821,10 @@ components:
           type:
           - string
           - 'null'
+          description: |
+            异步媒体处理失败码，不是 HTTP 错误码，不进入 Error.code 或端点错误响应。status=FAILED 表示最终失败，已立即且仅一次释放日常配额，sizeBytes 仍为原始上传字节数。
+            图片宽高任一边超过 100000 或总像素超过 100000000 时为 PIXEL_LIMIT_EXCEEDED，客户端提示“图片宽高或总像素超过限制，请缩小图片后重新上传”；正式图片编码后超过 134217728 字节（128 MiB）时为 OUTPUT_TOO_LARGE，客户端提示“图片处理后超过 128 MiB，请缩小图片后重新上传”。恰好等于上限不会触发这两个失败码。
+            不得为满足上限丢弃透明度、改用不透明格式、降级为 JPEG 或降低正式图片分辨率。
         width:
           type:
           - integer
