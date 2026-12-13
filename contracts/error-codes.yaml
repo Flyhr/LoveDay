@@ -8,10 +8,10 @@ version: 1
 # SMTP 由发件箱 worker 投递；验证码请求已成功入队后，SMTP 暂不可用不使该请求返回 503。
 # 首次 413 保存原编辑请求摘要和确认挑战 24 小时；确认令牌 15 分钟，成功确认后失效。
 # 媒体硬截止：RESERVED 预留自创建满 24 小时即不能 complete，返回 409 MEDIA_STATE_CONFLICT；
-# 未绑定 READY 媒体自首次就绪满 7 天即不能绑定，返回 404 NOT_FOUND。两者自截止时刻起立即退出
+# 从未绑定 READY 媒体自首次就绪满 7 天即不能绑定或签发下载 URL，返回 404 NOT_FOUND。两者自截止时刻起立即退出
 # 上传人日常配额计算，不依赖后台任务；后台只清理未引用对象，不重复释放。已受理并处于 PROCESSING
 # 的媒体不受预留截止限制；已成功的 complete 或绑定请求按幂等键重放原结果，不受截止影响。
-# GET /media/{id}、POST /media/{id}/complete、DELETE /media/{id} 分别使用独立桶，按账号每分钟 120、60、60 次限流，含重试。
+# GET /media/{id}、GET /media/{id}/download、POST /media/{id}/complete、DELETE /media/{id} 分别使用独立桶，按账号每分钟 120、120、60、60 次限流，含重试。
 # GET /media/{id} 的未绑定 DELETING 仅仍有访问资格的上传人可查询，DELETED 返回 404 NOT_FOUND。
 # complete 与 delete 的幂等记录保留 30 天；同键同请求先复核上传人和可写本权限，成功重放原 202，换新键提交旧版本返回 409 VERSION_CONFLICT。
 # 取消换新键提交当前版本且媒体已处于 DELETING 或 DELETED 时返回 409 MEDIA_STATE_CONFLICT，不重复清理。
@@ -24,8 +24,13 @@ version: 1
 # 最多 5 次递增退避，最终失败保留记录并告警。
 # POST /media 按上传账号独立限流，每分钟 60 次，含重试。幂等记录保留 30 天，不保存签名 URL。
 # 同键同请求先复核写权限，失去权限返回 404 NOT_FOUND。有效 RESERVED 预留复用原媒体 ID，重新签发 PUT URL，返回 201，不延长预留、不重复扣减配额。
-# PUT URL 最长有效 900 秒且不得晚于原预留截止时间到期；下载 URL 5 分钟；重试和缩略图变化不续期，首次绑定后停止计时。取消成功或最终处理失败
-# 立即且仅一次释放日常配额；处理中的暂时失败、独立缩略图失败和整篇日记 30 天墓碑不触发该立即释放。
+# PUT URL 最长有效 900 秒且不得晚于原预留截止时间到期；下载签名 URL 有效 300 秒；重试和缩略图变化不续期，首次绑定后停止计时。
+# 取消成功或最终处理失败立即且仅一次释放日常配额；处理中的暂时失败、独立缩略图失败和整篇日记 30 天墓碑不触发该立即释放。
+# 图片处理：JPEG、PNG、WebP 保持原格式；带透明通道的 HEIC、HEIF 转 PNG 并保留透明度，其余 HEIC、HEIF 转质量 92 的 JPEG。
+# JPEG 重编码质量 92；仅支持静态图片，动态 WebP、APNG 等多帧内容不在支持范围；解码最多 1 亿像素，上传上限仍为 20 MiB。
+# 输出纠正方向、保留原始分辨率并清除 EXIF GPS 等敏感元数据；缩略图最长边 512px，等比缩小且不放大，输出 WebP，并保留透明度。
+# READY 图片的 mimeType 为实际正式对象格式，sizeBytes 仍为原始上传字节数；初始化声明的格式和大小不因处理改变。
+# 从未绑定媒体自首次进入 READY 满 7 天后立即停止新签发和绑定，返回 404 NOT_FOUND。
 # 注册按挑战与 Idempotency-Key 绑定独立重放记录；只保存服务端密钥保护的请求摘要、会话关联、到期与认证加密响应，不把令牌写入 idempotency_keys.response_body。
 codes:
   VALIDATION_ERROR:
@@ -60,7 +65,7 @@ codes:
     userAction: 刷新 token；失败则重新登录
   NOT_FOUND:
     httpStatus: 404
-    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）；未绑定媒体仅上传人可查询或操作，DELETING 仅仍有访问资格的上传人可见，DELETED 查询返回此码；已绑定媒体查询沿用可读日记权限，失去可写本权限返回此码；未绑定 READY 媒体自首次就绪满 7 天后不能再绑定，已满 24 小时预留截止的 RESERVED 也不能再绑定
+    meaning: 资源不存在或当前用户未获操作授权（含回收站非本人、原日记非作者或失去访问资格）；未绑定媒体仅上传人可查询或操作，DELETING 仅仍有访问资格的上传人可见，DELETED 查询返回此码；已绑定媒体查询沿用可读日记权限，失去可写本权限返回此码；未绑定 READY 媒体自首次就绪满 7 天后不能再绑定或签发下载 URL，已满 24 小时预留截止的 RESERVED 也不能再绑定
     retryable: false
     userAction: 返回列表刷新
   VERSION_CONFLICT:
@@ -80,7 +85,7 @@ codes:
     userAction: 先在原日记移除其他附件后再恢复
   MEDIA_NOT_READY:
     httpStatus: 409
-    meaning: 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定（NOT_FOUND），均不返回本码
+    meaning: 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定或签发下载 URL（NOT_FOUND），均不返回本码
     retryable: true
     userAction: 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体；文字阶段省略 replaceMedia 或传 false
   MEDIA_IN_USE:
@@ -145,7 +150,7 @@ codes:
     userAction: 无法恢复
   RATE_LIMITED:
     httpStatus: 429
-    meaning: 请求频率超限；GET /media/{id}、POST /media/{id}/complete、DELETE /media/{id} 分别按账号独立计数，每分钟 120、60、60 次，重试也计入
+    meaning: 请求频率超限；GET /media/{id}、GET /media/{id}/download、POST /media/{id}/complete、DELETE /media/{id} 分别按账号独立计数，每分钟 120、120、60、60 次，重试也计入
     retryable: true
     userAction: 按 Retry-After 退避
   INTERNAL_ERROR:

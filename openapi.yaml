@@ -60,6 +60,18 @@ x-mediaPolicy:
     AUDIO: 52428800
     VIDEO: 209715200
     FILE: 20971520
+  imageProcessing:
+    description: |
+      formats.IMAGE 是上传初始化允许声明的原始格式；READY 图片的 mimeType 为实际正式对象格式。
+      JPEG、PNG、WebP 保持原格式；带透明通道的 HEIC、HEIF 转为 PNG 并保留透明度，其余 HEIC、HEIF 转为 JPEG。
+      JPEG 重编码质量 92，HEIC/HEIF 转出的 JPEG 同样使用质量 92；纠正方向后保留原始分辨率，清除 EXIF GPS 等敏感元数据。
+      仅支持静态图片，动态 WebP、APNG 等多帧内容不在支持范围；解码最多 100000000 像素（1 亿），上传上限仍为 maxBytes.IMAGE。
+      缩略图最长边 512px，等比缩小且不放大，输出 WebP，并保留透明度。
+      sizeBytes 保持初始化声明的原始上传字节数；图片处理后的正式对象和缩略图不改变该值，也不改变日常配额计量。
+    jpegQuality: 92
+    maxDecodePixels: 100000000
+    thumbnailMaxEdgePx: 512
+    thumbnailFormat: WebP
   quotaBytes:
     dailyStorage: 10737418240
     recycleBin: 10737418240
@@ -67,8 +79,8 @@ x-mediaPolicy:
     description: |
       uploadUrlTtlSeconds 是每次签发 PUT URL 的有效期上限，链接到期时间不得晚于原预留截止时间。
       RESERVED 预留自创建起保留 reservationTtlHours 小时；满 24 小时即不能 complete（409 MEDIA_STATE_CONFLICT），也不能再绑定（404 NOT_FOUND）。
-      已受理并进入 PROCESSING 的媒体不受预留截止限制。未绑定媒体自首次进入 READY 起保留 unboundReadyRetentionDays 天；
-      满 7 天即不能绑定，返回 404 NOT_FOUND；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。
+      已受理并进入 PROCESSING 的媒体不受预留截止限制。从未绑定媒体自首次进入 READY 起保留 unboundReadyRetentionDays 天；
+      满 7 天即不能绑定，也不再签发新的下载 URL，返回 404 NOT_FOUND；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。
       两类截止时刻起，媒体立即退出上传人日常配额计算，不依赖后台任务；后台只清理未引用对象，不重复释放。
       已成功的 complete 或绑定请求按幂等键重放原结果，不受截止影响。整篇日记墓碑保留 entryTombstoneRetentionDays 天，
       编辑移除最后引用转入回收站后保留 recycleBinRetentionDays 天，均按各自原配额规则执行。
@@ -1935,7 +1947,7 @@ paths:
       description: |
         按账号使用独立桶限流，每分钟 120 次，含重试；超限返回 429 RATE_LIMITED 并携带 Retry-After。
         未绑定媒体仅上传人可查询，处于 DELETING 时仅仍有访问资格的上传人可见；已绑定媒体的查询沿用可读日记的权限。未获授权、DELETED 状态或回收站条目统一返回 404 NOT_FOUND。查询只读，不递增版本、不延长保留期，也不恢复绑定资格。
-        未绑定媒体自首次进入 READY 起保留 7 天；满 7 天即不能绑定，绑定请求返回 404 NOT_FOUND；满 24 小时的 RESERVED 同样不能再绑定。处理耗时不占用这 7 天，重试和缩略图变化不续期；首次绑定后停止计时。满 7 天后媒体立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。清理前查询仍可能返回该记录，但不表示仍可绑定。
+        未绑定媒体自首次进入 READY 起保留 7 天；满 7 天即不能绑定或签发下载 URL，返回 404 NOT_FOUND；满 24 小时的 RESERVED 同样不能再绑定。处理耗时不占用这 7 天，重试和缩略图变化不续期；首次绑定后停止计时。满 7 天后媒体立即退出上传人日常配额计算，不依赖后台清理；后台只清理未引用对象且不重复释放。清理前查询仍可能返回该记录，但不表示仍可绑定或签发下载 URL。
       security:
       - bearerAuth: []
       responses:
@@ -2053,8 +2065,11 @@ paths:
   /media/{id}/download:
     get:
       operationId: downloadMedia
-      summary: 对当前有权读取的 READY 媒体签发 5 分钟下载 URL。回收站条目返回 404。
-      description: 下载 URL 有效 300 秒，过期后客户端重新请求，不把过期 URL 存入数据库。
+      summary: 对当前有权读取的 READY 媒体签发 300 秒下载 URL；从未绑定媒体自首次进入 READY 满 7 天后不再签发。回收站条目返回 404。
+      description: |
+        下载签名独立按账号每分钟限流 120 次，含重试；超限返回 429 RATE_LIMITED 并携带 Retry-After。
+        仅当前有权读取且 READY 的媒体可签发；从未绑定媒体自首次进入 READY 满 7 天后立即停止新签发和绑定，返回 404 NOT_FOUND。
+        下载 URL 有效 300 秒，过期后客户端重新请求，不把过期 URL 存入数据库。
       security:
       - bearerAuth: []
       responses:
@@ -2389,11 +2404,12 @@ components:
           - FILE
         mimeType:
           type: string
+          description: READY 图片为实际正式对象的 MIME 类型，见 x-mediaPolicy.imageProcessing。
         sizeBytes:
           type: integer
           minimum: 1
           maximum: 209715200
-          description: 媒体原始上传字节数；日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
+          description: 媒体原始上传字节数，图片处理后不改变；日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
         displayName: &attachmentDisplayName
           type:
           - string
@@ -2704,11 +2720,11 @@ components:
         mimeType:
           type: string
           maxLength: 100
-          description: 允许值按 kind 见 openapi 的 x-mediaPolicy.formats；初始化只校验声明的 MIME 类型、容器和文件扩展名，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE；实际内容（包括视频编码）在 complete 受理后异步校验，失败时媒体转为 FAILED，不返回 415。请求 schema 不设 enum，避免格式错误先被 400 拦截。
+          description: 允许值按 kind 见 openapi 的 x-mediaPolicy.formats；初始化按原始上传格式声明，图片正式对象可能按 x-mediaPolicy.imageProcessing 转为 PNG 或 JPEG。初始化只校验声明的 MIME 类型、容器和文件扩展名，不支持时返回 415 UNSUPPORTED_MEDIA_TYPE；实际内容（包括视频编码）在 complete 受理后异步校验，失败时媒体转为 FAILED，不返回 415。请求 schema 不设 enum，避免格式错误先被 400 拦截。
         sizeBytes:
           type: integer
           minimum: 1
-          description: 媒体原始上传字节数，日常配额按该值计一次。每种 kind 的上限见 openapi 的 x-mediaPolicy.maxBytes；超过对应上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
+          description: 媒体原始上传字节数，日常配额按该值计一次；图片处理后的正式对象和缩略图不改变该值。每种 kind 的上限见 openapi 的 x-mediaPolicy.maxBytes；超过对应上限返回 413 FILE_TOO_LARGE，恰好等于上限通过。类型上限由服务端校验，请求 schema 不设绝对上限，避免超限先被 400 拦截。
         displayName:
           type: string
           minLength: 1
@@ -2761,7 +2777,7 @@ components:
       additionalProperties: false
     Media:
       type: object
-      description: RESERVED 预留自创建起保留 24 小时，满 24 小时未受理即不能 complete（409 MEDIA_STATE_CONFLICT）或绑定（404 NOT_FOUND），并自截止时刻起退出日常配额；已受理并处于 PROCESSING 的媒体不受此限。未绑定媒体自首次进入 READY 起保留 7 天，满 7 天即不能绑定（404 NOT_FOUND）；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。两类截止后后台只清理未引用对象且不重复释放；已成功的 complete 或绑定请求按幂等键重放原结果。编辑移除最后一个引用时转入上传人回收站并保留 30 天。
+      description: RESERVED 预留自创建起保留 24 小时，满 24 小时未受理即不能 complete（409 MEDIA_STATE_CONFLICT）或绑定（404 NOT_FOUND），并自截止时刻起退出日常配额；已受理并处于 PROCESSING 的媒体不受此限。从未绑定媒体自首次进入 READY 起保留 7 天，满 7 天即不能绑定或签发下载 URL（404 NOT_FOUND）；处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。两类截止后后台只清理未引用对象且不重复释放；已成功的 complete 或绑定请求按幂等键重放原结果。编辑移除最后一个引用时转入上传人回收站并保留 30 天。
       properties:
         notebookId:
           type: string
@@ -2776,11 +2792,12 @@ components:
           - FILE
         mimeType:
           type: string
+          description: READY 图片为实际正式对象的 MIME 类型。JPEG、PNG、WebP 保持原格式；带透明通道的 HEIC、HEIF 为 image/png，其余 HEIC、HEIF 为 image/jpeg。见 x-mediaPolicy.imageProcessing。
         sizeBytes:
           type: integer
           minimum: 1
           maximum: 209715200
-          description: 媒体原始上传字节数；日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
+          description: 媒体原始上传字节数，图片处理后的正式对象和缩略图不改变该值；初始化声明的格式和大小不因图片处理改变。日常配额按每个媒体 ID 计一次，重复引用、缩略图和处理后大小变化不重复计，不按文件 hash 跨资源去重。
         displayName: *attachmentDisplayName
         status:
           type: string
@@ -2791,7 +2808,7 @@ components:
           - FAILED
           - DELETING
           - DELETED
-          description: RESERVED 为预留上传，满 24 小时未受理后即使尚未清理也不能 complete 或绑定；PROCESSING 为后台处理中，不受预留截止限制；READY 可绑定，但未绑定满 7 天后即使仍显示 READY 也不能绑定；FAILED 为最终处理失败并已立即且仅一次释放日常配额；DELETING/DELETED 为取消或清理。截止即退出日常配额，后台清理不重复释放。处理中的暂时失败不释放配额，缩略图失败只改变 thumbStatus。
+          description: RESERVED 为预留上传，满 24 小时未受理后即使尚未清理也不能 complete 或绑定；PROCESSING 为后台处理中，不受预留截止限制；READY 可绑定，但从未绑定满 7 天后即使仍显示 READY 也不能绑定或签发下载 URL；FAILED 为最终处理失败并已立即且仅一次释放日常配额；DELETING/DELETED 为取消或清理。截止即退出日常配额，后台清理不重复释放。处理中的暂时失败不释放配额，缩略图失败只改变 thumbStatus。
         version:
           type: integer
           minimum: 1
@@ -2898,11 +2915,12 @@ components:
           - FILE
         mimeType:
           type: string
+          description: READY 图片为实际正式对象的 MIME 类型，见 x-mediaPolicy.imageProcessing。
         sizeBytes:
           type: integer
           minimum: 1
           maximum: 209715200
-          description: 媒体原始上传字节数；回收站容量按该值计一次。
+          description: 媒体原始上传字节数，图片处理后不改变；回收站容量按该值计一次。
         displayName: *attachmentDisplayName
         width:
           type:
