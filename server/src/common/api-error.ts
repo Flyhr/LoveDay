@@ -9,6 +9,7 @@ export type PublicErrorCode =
   | 'INVALID_CURSOR'
   | 'VERSION_CONFLICT'
   | 'MEDIA_NOT_READY'
+  | 'MEDIA_IN_USE'
   | 'MEDIA_STATE_CONFLICT'
   | 'FILE_TOO_LARGE'
   | 'QUOTA_EXCEEDED'
@@ -85,8 +86,16 @@ export function mediaNotReady(): ApiError {
   return new ApiError('MEDIA_NOT_READY', 409, '附件尚未就绪，暂不能引用');
 }
 
+export function mediaInUse(): ApiError {
+  return new ApiError(
+    'MEDIA_IN_USE',
+    409,
+    '附件仍被日记使用（含最近删除），暂不能删除',
+  );
+}
+
 export function mediaStateConflict(): ApiError {
-  return new ApiError('MEDIA_STATE_CONFLICT', 409, '上传状态已变化，请重新初始化上传');
+  return new ApiError('MEDIA_STATE_CONFLICT', 409, '附件状态已变化，请刷新后重试');
 }
 
 export function fileTooLarge(): ApiError {
