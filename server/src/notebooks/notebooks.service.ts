@@ -15,6 +15,7 @@ import { readBase64Key } from '../common/keys';
 import { lockUsersInIdOrder } from '../common/user-locks';
 import { CoupleIdempotencyService } from '../couple/couple-idempotency.service';
 import { DatabaseService } from '../database/database.service';
+import { readableNotebookPredicate } from './notebook-access';
 import { ListNotebooksQueryDto, Notebook, NotebookPage } from './notebooks.dto';
 import { NotebookRow, toNotebook } from './notebooks.mapper';
 
@@ -221,28 +222,7 @@ export class NotebooksService {
         'notebooks.created_at',
         'notebooks.archived_at',
       ])
-      .where((expressionBuilder) =>
-        expressionBuilder.or([
-          expressionBuilder.and([
-            expressionBuilder('notebooks.kind', '=', 'PERSONAL'),
-            expressionBuilder('notebooks.owner_user_id', '=', userId),
-          ]),
-          expressionBuilder.and([
-            expressionBuilder('notebooks.kind', '=', 'COUPLE'),
-            expressionBuilder.exists(
-              expressionBuilder
-                .selectFrom('notebook_members')
-                .select('notebook_members.notebook_id')
-                .whereRef(
-                  'notebook_members.notebook_id',
-                  '=',
-                  'notebooks.id',
-                )
-                .where('notebook_members.user_id', '=', userId),
-            ),
-          ]),
-        ]),
-      );
+      .where(readableNotebookPredicate(userId));
 
     if (cursor !== null) {
       builder = builder.where(

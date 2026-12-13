@@ -19,6 +19,7 @@ import { lockIdempotencyKey } from '../common/idempotency-lock';
 import { readBase64Key } from '../common/keys';
 import { DatabaseService } from '../database/database.service';
 import { Database } from '../database/schema';
+import { readableNotebookPredicate } from '../notebooks/notebook-access';
 import {
   Calendar,
   CalendarQueryDto,
@@ -41,6 +42,7 @@ import {
   EntryCursorPosition,
   OfflineEntryCursorPosition,
 } from './entries.cursor';
+import { readableEntryPredicate } from './entry-access';
 
 interface EntryRowBase {
   id: string;
@@ -247,7 +249,7 @@ export class EntriesService {
         ])
         .where('entries.id', '=', entryId)
         .where('entries.deleted_at', 'is', null)
-        .where(this.readableEntryCondition(identity.userId))
+        .where(readableEntryPredicate(identity.userId))
         .executeTakeFirst();
 
       if (!row) {
@@ -278,7 +280,7 @@ export class EntriesService {
         ])
         .where('entries.notebook_id', '=', query.notebookId)
         .where('entries.deleted_at', 'is', null)
-        .where(this.readableEntryCondition(identity.userId))
+        .where(readableEntryPredicate(identity.userId))
         .where(sql<boolean>`"entries"."record_date" >= ${startDate}::date`)
         .where(
           sql<boolean>`"entries"."record_date" < (${startDate}::date + interval '1 month')`,
@@ -591,7 +593,7 @@ export class EntriesService {
       .selectFrom('notebooks')
       .select('id')
       .where('id', '=', notebookId)
-      .where(this.readableNotebookCondition(userId))
+      .where(readableNotebookPredicate(userId))
       .executeTakeFirst();
 
     if (!notebook) {
@@ -635,20 +637,6 @@ export class EntriesService {
     await this.lockWritableNotebook(transaction, userId, entry.notebook_id);
   }
 
-  private readableNotebookCondition(userId: string) {
-    return sql<boolean>`(
-      ("notebooks"."kind" = 'PERSONAL'
-        and "notebooks"."owner_user_id" = ${userId})
-      or ("notebooks"."kind" = 'COUPLE'
-        and exists (
-          select 1
-          from "notebook_members"
-          where "notebook_members"."notebook_id" = "notebooks"."id"
-            and "notebook_members"."user_id" = ${userId}
-        ))
-    )`;
-  }
-
   private writableNotebookCondition(userId: string) {
     return sql<boolean>`(
       "notebooks"."archived_at" is null
@@ -663,21 +651,6 @@ export class EntriesService {
               and "notebook_members"."user_id" = ${userId}
           ))
       )
-    )`;
-  }
-
-  private readableEntryCondition(userId: string) {
-    return sql<boolean>`(
-      ("notebooks"."kind" = 'PERSONAL'
-        and "notebooks"."owner_user_id" = ${userId}
-        and "entries"."author_user_id" = ${userId})
-      or ("notebooks"."kind" = 'COUPLE'
-        and exists (
-          select 1
-          from "notebook_members"
-          where "notebook_members"."notebook_id" = "notebooks"."id"
-            and "notebook_members"."user_id" = ${userId}
-        ))
     )`;
   }
 
@@ -935,7 +908,7 @@ export class EntriesService {
       ])
       .where('entries.notebook_id', '=', filters.notebookId)
       .where('entries.deleted_at', 'is', null)
-      .where(this.readableEntryCondition(filters.userId));
+      .where(readableEntryPredicate(filters.userId));
 
     if (filters.from !== null) {
       builder = builder.where('entries.record_date', '>=', filters.from);
