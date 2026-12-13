@@ -37,13 +37,24 @@ export type MediaImageReadSource = Pick<
   'id' | 'notebook_id' | 'size_bytes' | 'mime_type' | 'checksum_sha256'
 >;
 
+export type MediaImageReadTask = 'VALIDATE_MEDIA' | 'THUMBNAIL_MEDIA';
+
 export type MediaImageReadResult =
-  | { outcome: 'READ'; bytes: Buffer }
+  | { outcome: 'READ'; bytes: Buffer; mimeType: string }
   | { outcome: 'CONTENT_MISMATCH' };
 
-// 只读取隔离区中的原始图片。签名 GET 不跟随重定向、不重试，并在同一超时内
-// 完成响应头与受限读流；存储异常统一转为 503，内容不符返回结构化结果。
+const HEIC_HEIF_MIME_TYPES = new Set(['image/heic', 'image/heif']);
+const HEIC_HEIF_PROCESSED_MIME_TYPES = new Set(['image/jpeg', 'image/png']);
+
+// 只读取隔离区中的原始图片。校验任务严格按数据库声明的格式核对；缩略图
+// 任务在 READY 后看到的 mime_type 已是正式格式，因此除同格式外只允许
+// HEIC/HEIF 原件对应 JPEG/PNG 正式图的转换组合。两种任务都按原始字节数
+// 有界读取，并按实际读到的字节重算 SHA-256。签名 GET 不跟随重定向、不
+// 重试，并在同一超时内完成响应头与受限读流；存储异常统一转为 503，内容
+// 不符返回结构化结果。成功结果的 mimeType 是规范化的响应 MIME，供调用方
+// 与实际字节头复核。
 export async function readQuarantineImage(
+  task: MediaImageReadTask,
   source: MediaImageReadSource,
 ): Promise<MediaImageReadResult> {
   const config = processingStorageConfig();
@@ -80,7 +91,7 @@ export async function readQuarantineImage(
     await cancelBody(body);
     throw serviceUnavailable();
   }
-  if (responseMimeType !== expectedMimeType) {
+  if (!quarantineMimeTypeAllowed(task, responseMimeType, expectedMimeType)) {
     await cancelBody(body);
     return { outcome: 'CONTENT_MISMATCH' };
   }
@@ -117,7 +128,7 @@ export async function readQuarantineImage(
     return { outcome: 'CONTENT_MISMATCH' };
   }
 
-  return { outcome: 'READ', bytes };
+  return { outcome: 'READ', bytes, mimeType: responseMimeType };
 }
 
 // 正式图片只接受处理后的最终字节和三种输出格式。对象键固定由日记本与
@@ -186,6 +197,23 @@ async function cancelBody(
   if (body !== null) {
     await body.cancel().catch(() => undefined);
   }
+}
+
+// JPEG、PNG、WebP 的正式图片保持原格式，READY 后的数据库 MIME 仍等于原件
+// MIME；HEIC/HEIF 只会在正式图中转成 JPEG 或 PNG，隔离区原件仍是原格式。
+function quarantineMimeTypeAllowed(
+  task: MediaImageReadTask,
+  responseMimeType: string,
+  expectedMimeType: string,
+): boolean {
+  if (responseMimeType === expectedMimeType) {
+    return true;
+  }
+  return (
+    task === 'THUMBNAIL_MEDIA' &&
+    HEIC_HEIF_MIME_TYPES.has(responseMimeType) &&
+    HEIC_HEIF_PROCESSED_MIME_TYPES.has(expectedMimeType)
+  );
 }
 
 function canonicalMimeType(value: string): string {
