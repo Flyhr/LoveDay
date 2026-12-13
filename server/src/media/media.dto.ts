@@ -72,3 +72,21 @@ export const mediaIdParamSchema = z.object({
 });
 
 export class MediaIdParamDto extends createZodDto(mediaIdParamSchema) {}
+
+const mediaVersionValueSchema = z
+  .string()
+  .refine(
+    (value) => /^[1-9][0-9]*$/.test(value) && String(Number(value)) === value,
+  )
+  .transform(Number)
+  .refine(Number.isSafeInteger);
+
+export const mediaVersionQuerySchema = z
+  .object({
+    version: mediaVersionValueSchema,
+  })
+  .strict();
+
+export class MediaVersionQueryDto extends createZodDto(
+  mediaVersionQuerySchema,
+) {}
