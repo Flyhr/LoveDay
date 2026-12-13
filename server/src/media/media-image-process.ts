@@ -4,11 +4,12 @@ import { randomUUID } from 'node:crypto';
 const IMAGE_PROCESSOR_IMAGE = 'loveday-image-processor:local';
 const CONTAINER_NAME_PREFIX = 'loveday-image-process-';
 const CONTAINER_REMOVE_TIMEOUT_MS = 5_000;
-const STDERR_SCAN_TAIL_BYTES = 64;
+// 固定诊断行最长约 250 字节；尾部需覆盖跨块的消息和位置。
+const STDERR_SCAN_TAIL_BYTES = 512;
 
-// ImageMagick 7 的固定资源错误原因。只扫描这些固定片段，stderr 原文不记录、
-// 不回显、不返回；内存、磁盘、缓存和时间的资源故障按可重试依赖故障处理，
-// 其他非零退出仍按明确的内容拒绝处理。
+// ImageMagick 7 的固定诊断片段。只扫描这些固定片段，stderr 原文不记录、
+// 不回显、不返回；资源故障按可重试依赖故障处理，宽高策略和 HEIF 图像
+// 面积限制按像素上限处理，其他非零退出才按明确的内容拒绝处理。
 const RESOURCE_FAILURE_MARKERS = [
   'cache resources exhausted',
   'memory allocation failed',
@@ -23,6 +24,17 @@ const RESOURCE_FAILURE_MARKERS = [
   'no space left on device',
   'disk quota exceeded',
 ] as const;
+
+// ImageMagick 7 的宽高策略拒绝由 cache.c 的尺寸检查抛出，英文诊断为
+// "width or height exceeds limit"；编码器自身的同名尺寸上限不带 cache 位置，
+// 不能按产品像素上限处理。
+const DIMENSION_LIMIT_FAILURE_PATTERN =
+  /width or height exceeds limit[^\r\n]*(?:openpixelcache|setpixelcachenexuspixels)/;
+
+// libheif 的图像面积安全限制在固定策略下为 min(宽,高资源)^2，即
+// 100000^2，高于产品总像素上限；命中时同样按像素上限处理。
+const HEIF_IMAGE_SIZE_LIMIT_PATTERN =
+  /security limit exceeded[^\r\n]*exceeds the maximum image size/;
 
 // DECISIONS.md 的隔离调用约定：不挂载宿主目录或 Docker socket，只通过
 // stdin/stdout 传图片。资源上限与镜像内 policy.xml 的起点保持一致。
@@ -58,6 +70,7 @@ export type MediaImageContainerCleanup = 'CONFIRMED' | 'UNCONFIRMED';
 export type MediaImageProcessResult =
   | { outcome: 'SUCCEEDED'; bytes: Buffer }
   | { outcome: 'REJECTED'; exitCode: number }
+  | { outcome: 'DIMENSION_LIMIT_EXCEEDED' }
   | {
       outcome: 'OUTPUT_LIMIT_EXCEEDED';
       containerCleanup: MediaImageContainerCleanup;
@@ -73,6 +86,9 @@ export function runImageProcess(
   input: Buffer,
   maxOutputBytes: number,
   timeoutMs: number,
+  // 仅固定 identify -ping 只读探测允许子进程读完头后提前关闭 stdin；
+  // +ping 探测和实际转码仍要求完整写入。
+  allowExpectedPingStdinClose = false,
 ): Promise<MediaImageProcessResult> {
   return new Promise((resolve) => {
     const containerName = `${CONTAINER_NAME_PREFIX}${randomUUID().replaceAll('-', '')}`;
@@ -101,6 +117,7 @@ export function runImageProcess(
     let stdoutReadFailed = false;
     let stderrReadFailed = false;
     let resourceFailureDetected = false;
+    let dimensionLimitDetected = false;
     let stderrTail = Buffer.alloc(0);
 
     const finish = (result: MediaImageProcessResult): void => {
@@ -165,12 +182,12 @@ export function runImageProcess(
     });
 
     // 容器提前拒绝输入时 stdin 会关闭（POSIX 通常是 EPIPE，Windows 也可能
-    // 报 ECONNRESET），这是预期路径；其他写失败说明输入未完整送达，不能
-    // 静默当成内容拒绝。stdout 读错误会让已收到的字节不完整，close 为 0
+    // 报 ECONNRESET 或 EOF），这是预期路径；其他写失败说明输入未完整送达，
+    // 不能静默当成内容拒绝。stdout 读错误会让已收到的字节不完整，close 为 0
     // 时也必须判失败，不能返回截断输出。
     child.stdin.on('error', (error: Error) => {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'EPIPE' || code === 'ECONNRESET') {
+      if (code === 'EPIPE' || code === 'ECONNRESET' || code === 'EOF') {
         stdinClosedEarly = true;
         return;
       }
@@ -184,7 +201,8 @@ export function runImageProcess(
     });
 
     // 持续排空 stderr，只在固定大小的滚动尾部里匹配 ImageMagick 的固定
-    // 资源错误原因，避免管道背压；原文不保留、不记录、不回显。
+    // 资源错误、宽高策略和 HEIF 图像面积诊断，避免管道背压；尾部不记录、
+    // 不回显。
     child.stderr.on('data', (chunk: Buffer) => {
       if (resourceFailureDetected) {
         return;
@@ -198,6 +216,14 @@ export function runImageProcess(
         resourceFailureDetected = true;
         stderrTail = Buffer.alloc(0);
         return;
+      }
+      if (
+        !dimensionLimitDetected &&
+        (DIMENSION_LIMIT_FAILURE_PATTERN.test(scanText) ||
+          (scanText.includes('heic.c') &&
+            HEIF_IMAGE_SIZE_LIMIT_PATTERN.test(scanText)))
+      ) {
+        dimensionLimitDetected = true;
       }
       stderrTail = Buffer.from(
         scanBytes.subarray(
@@ -215,16 +241,22 @@ export function runImageProcess(
         return;
       }
       if (code === 0) {
-        // 流错误或已命中资源错误时，即使 CLI 以 0 退出，输出也可能已被
-        // 截断或不完整，不能当成成功发布。
+        // 流错误、资源错误或像素上限诊断时，即使 CLI 以 0 退出，输出也
+        // 可能已被截断或不完整，不能当成成功发布。固定 -ping 只读探测
+        // 允许 ImageMagick 读完头后提前关闭 stdin，但其输出仍由 codec
+        // 严格解析；其他调用路径的早关仍是依赖故障。
         if (
           stdoutReadFailed ||
           stdinWriteFailed ||
-          stdinClosedEarly ||
+          (stdinClosedEarly && !allowExpectedPingStdinClose) ||
           stderrReadFailed ||
           resourceFailureDetected
         ) {
           finish({ outcome: 'DEPENDENCY_UNAVAILABLE' });
+          return;
+        }
+        if (dimensionLimitDetected) {
+          finish({ outcome: 'DIMENSION_LIMIT_EXCEEDED' });
           return;
         }
         finish({
@@ -242,9 +274,14 @@ export function runImageProcess(
         return;
       }
       // ImageMagick 资源限制通常同样以非零退出；固定标记命中时按可重试
-      // 依赖故障处理，未命中才保留为明确的内容拒绝。
+      // 依赖故障处理。资源故障优先于像素上限诊断，未命中两者才保留为
+      // 明确的内容拒绝。
       if (resourceFailureDetected) {
         finish({ outcome: 'DEPENDENCY_UNAVAILABLE' });
+        return;
+      }
+      if (dimensionLimitDetected) {
+        finish({ outcome: 'DIMENSION_LIMIT_EXCEEDED' });
         return;
       }
       finish({ outcome: 'REJECTED', exitCode: code });
