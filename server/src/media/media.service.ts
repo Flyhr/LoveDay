@@ -4,6 +4,7 @@ import { AuthService } from '../auth/auth.service';
 import { notFound } from '../common/api-error';
 import { rethrowDependencyError } from '../common/database-error';
 import { DatabaseService } from '../database/database.service';
+import { cancelMediaUpload } from './media-cancel';
 import { completeMediaUpload } from './media-complete';
 import { validateMediaDeclaration } from './media-declaration';
 import { initMediaUpload } from './media-init';
@@ -70,6 +71,28 @@ export class MediaService {
       await this.rateLimit.consumeMediaComplete(identity.userId);
 
       return await completeMediaUpload(
+        this.database.db,
+        identity.userId,
+        mediaId,
+        version,
+        key,
+      );
+    } catch (error) {
+      rethrowDependencyError(error);
+    }
+  }
+
+  async delete(
+    authorization: string | undefined,
+    mediaId: string,
+    version: number,
+    key: string,
+  ): Promise<Media> {
+    try {
+      const identity = await this.auth.authenticate(authorization);
+      await this.rateLimit.consumeMediaDelete(identity.userId);
+
+      return await cancelMediaUpload(
         this.database.db,
         identity.userId,
         mediaId,

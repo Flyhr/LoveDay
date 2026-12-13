@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
@@ -52,6 +53,22 @@ export class MediaController {
     @Query() query: MediaVersionQueryDto,
   ): Promise<Media> {
     return this.media.complete(
+      authorization,
+      params.id,
+      query.version,
+      parseMediaIdempotencyKey(idempotencyKey),
+    );
+  }
+
+  @Delete(':id')
+  @HttpCode(202)
+  delete(
+    @Headers('authorization') authorization: string | undefined,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Param() params: MediaIdParamDto,
+    @Query() query: MediaVersionQueryDto,
+  ): Promise<Media> {
+    return this.media.delete(
       authorization,
       params.id,
       query.version,
