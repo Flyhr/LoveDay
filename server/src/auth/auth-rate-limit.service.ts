@@ -74,10 +74,11 @@ const COUPLE_WINDOW_SECONDS = 60;
 const MEDIA_INIT_WINDOW_SECONDS = 60;
 const MEDIA_OPERATION_WINDOW_SECONDS = 60;
 
-type MediaOperation = 'get' | 'complete' | 'delete';
+type MediaOperation = 'get' | 'download' | 'complete' | 'delete';
 
 const MEDIA_OPERATION_LIMITS: Record<MediaOperation, number> = {
   get: 120,
+  download: 120,
   complete: 60,
   delete: 60,
 };
@@ -238,6 +239,10 @@ export class AuthRateLimitService {
 
   async consumeMediaGet(userId: string): Promise<void> {
     await this.consumeMediaOperation('get', userId);
+  }
+
+  async consumeMediaDownload(userId: string): Promise<void> {
+    await this.consumeMediaOperation('download', userId);
   }
 
   async consumeMediaComplete(userId: string): Promise<void> {
