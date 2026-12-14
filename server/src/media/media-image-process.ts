@@ -26,10 +26,12 @@ const RESOURCE_FAILURE_MARKERS = [
 ] as const;
 
 // ImageMagick 7 的宽高策略拒绝由 cache.c 的尺寸检查抛出，英文诊断为
-// "width or height exceeds limit"；编码器自身的同名尺寸上限不带 cache 位置，
-// 不能按产品像素上限处理。
+// "width or height exceeds limit"；真实错误行以
+// "@ error/cache.c/OpenPixelCache/<行>" 或 SetPixelCacheNexusPixels 结尾。
+// png.c 的 iCCP 警告会夹带用户可控的 profile 名，即使含同名文字也没有
+// cache 来源；要求来源位于行尾，避免把警告里的声明当成策略拒绝。
 const DIMENSION_LIMIT_FAILURE_PATTERN =
-  /width or height exceeds limit[^\r\n]*(?:openpixelcache|setpixelcachenexuspixels)/;
+  /width or height exceeds limit[^\r\n]*@ error\/cache\.c\/(?:openpixelcache|setpixelcachenexuspixels)\/\d+\.(?=\r?\n)/;
 
 // libheif 的图像面积安全限制在固定策略下为 min(宽,高资源)^2，即
 // 100000^2，高于产品总像素上限；命中时同样按像素上限处理。
