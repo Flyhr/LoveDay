@@ -45,6 +45,9 @@ export class MediaDeleteWorker {
     while (!this.stopping) {
       try {
         await this.recoverIfDue();
+        if (this.stopping) {
+          break;
+        }
         const job = await claimMediaDeleteJob(this.database);
         if (!job) {
           await sleep(POLL_INTERVAL_MS);
