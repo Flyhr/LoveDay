@@ -5,9 +5,12 @@ tmp/
 .env.*
 !.env.example
 
-# Local verification material and development-plan docs (not committed)
+# Local verification material and development-plan docs
+# docs/devpack_R0.1（阅读文档）与 docs/plan（计划）入库，其余本地材料不提交
 /test/local/
-/docs/
+/docs/*
+!/docs/devpack_R0.1/
+!/docs/plan/
 
 # Node / TypeScript
 node_modules/
