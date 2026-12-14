@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Synthetic test-only credentials; no real service or secret is used.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: loveday
+          POSTGRES_PASSWORD: loveday_test
+          POSTGRES_DB: loveday_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U loveday -d loveday_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        working-directory: server
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        working-directory: server
+        run: npm run typecheck
+
+      - name: Typecheck tests
+        working-directory: server
+        run: npm run typecheck:test
+
+      - name: Build
+        working-directory: server
+        run: npm run build
+
+      - name: Start Redis
+        run: >-
+          docker run -d --name loveday-redis
+          -p 6379:6379
+          redis:7 redis-server --requirepass loveday_test
+
+      - name: Wait for Redis
+        run: |
+          for _ in $(seq 1 30); do
+            if docker exec loveday-redis redis-cli -a loveday_test ping | grep -q PONG; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Redis did not become ready" >&2
+          exit 1
+
+      - name: Test
+        working-directory: server
+        env:
+          TEST_POSTGRES_HOST: 127.0.0.1
+          TEST_POSTGRES_PORT: '5432'
+          TEST_POSTGRES_DB: loveday_test
+          TEST_POSTGRES_USER: loveday
+          TEST_POSTGRES_PASSWORD: loveday_test
+          TEST_REDIS_HOST: 127.0.0.1
+          TEST_REDIS_PORT: '6379'
+          TEST_REDIS_PASSWORD: loveday_test
+          # Rate-limit keys are HMAC-random per run; tests never FLUSHDB.
+        run: npm test
+
+  android:
+    name: Android analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: mobile
+        run: flutter analyze
