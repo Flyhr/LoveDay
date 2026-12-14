@@ -174,6 +174,17 @@ export async function processMediaImage(
     return rejected(headerRejection(header.reason));
   }
 
+  // inspectImageHeader 已确认 PNG 签名、首块为长度 13 且在缓冲区内完整的
+  // IHDR，并已找到 IDAT；直接读取 IHDR 大端宽高（偏移 16/20）在解码前
+  // 拒绝单边超限，后续探测仍复核格式、帧数和像素。
+  if (
+    header.encoder === 'PNG' &&
+    (input.readUInt32BE(16) > MAX_DIMENSION ||
+      input.readUInt32BE(20) > MAX_DIMENSION)
+  ) {
+    return rejected('PIXEL_LIMIT_EXCEEDED');
+  }
+
   const deadline =
     Date.now() + PROCESSOR_BUDGET_MS - CONTAINER_CLEANUP_RESERVE_MS;
 
