@@ -592,7 +592,7 @@ function singleOutputLine(output: Buffer): string | undefined {
 }
 
 function parseChannels(value: string): boolean | undefined {
-  const match = /^([a-z0-9]+) ([0-9]+)\.([0-9]+)$/i.exec(value.trim());
+  const match = /^([a-z0-9]+)[ ]+([0-9]+)\.([0-9]+)$/i.exec(value.trim());
   if (match === null) {
     return undefined;
   }
