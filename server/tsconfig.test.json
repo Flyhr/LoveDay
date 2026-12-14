@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "..",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "baseUrl": ".",
+    "paths": {
+      "vitest": ["node_modules/vitest"],
+      "vitest/config": ["node_modules/vitest/config.d.ts"],
+      "@nestjs/common": ["node_modules/@nestjs/common"],
+      "@nestjs/core": ["node_modules/@nestjs/core"],
+      "pg": ["node_modules/@types/pg/index.d.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": ["../test/server/**/*.ts", "vitest.config.mts"]
+}
