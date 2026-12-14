@@ -1,0 +1,15 @@
+# 默认：文本文件在仓库与工作树中统一使用 LF
+* text=auto eol=lf
+
+# 二进制文件：不做换行转换、diff 与合并
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.heic binary
+*.heif binary
+*.ttf binary
+*.otf binary
+*.jar binary
+*.keystore binary
+*.jks binary
