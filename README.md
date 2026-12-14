@@ -6,7 +6,7 @@ LoveDay 是一个私人多媒体日记应用，支持个人日记和情侣日记
 
 - R0.1 计划与契约基线已完成；服务端已实现独立于外部依赖的存活接口 `GET /api/v1/health`，以及检查 PostgreSQL、Redis 和私有桶的就绪接口 `GET /api/v1/health/ready`，并完成了验证码请求、限流和开发邮件投递的隔离验收。注册、登录、会话刷新与登出、密码重置接口已实现。
 - M0 本地依赖和 Android 最小构建已验证，服务端存活与就绪检查分别通过本地验收；最小 Android 工程位于 `mobile/`，已纳入仓库。M0 已完成契约、初始 DDL 与工作区集成的静态核对和独立审核。M1–M2 的注册到文字日记及日历垂直切片已实现。
-- 开发计划、评审与归档文档保留在本地 `docs/`，不随仓库提交；仓库中的说明文档只有本文件和 [STRUCTURE.md](STRUCTURE.md)。
+- 开发文档位于 `docs/devpack_R0.1/`（7 份阅读文档与归档）和 `docs/plan/`（计划与评审），已纳入仓库；其余本地材料（`docs/local/`、`docs/test/`）不提交。
 
 ## 技术栈
 
@@ -15,7 +15,7 @@ LoveDay 是一个私人多媒体日记应用，支持个人日记和情侣日记
 - 基础设施：Docker Compose、Caddy
 - 契约：OpenAPI 3.1
 
-具体版本、兼容性基线与变更规则见本地 `docs/devpack_R0.1_rebuilt/DECISIONS.md`（不提交）。
+具体版本、兼容性基线与变更规则见 [docs/devpack_R0.1/DECISIONS.md](docs/devpack_R0.1/DECISIONS.md)。
 
 ## 契约文件
 

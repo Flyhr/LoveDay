@@ -23,7 +23,11 @@
 │       ├── media/
 │       ├── integration/
 │       └── support/
-├── docs/                      # 计划、评审、归档；本地保留，不提交
+├── docs/                      # 开发文档与计划；devpack_R0.1 与 plan 入库
+│   ├── devpack_R0.1/          # 7 份阅读文档与 archive（已入库）
+│   ├── plan/                  # 计划与评审记录（已入库）
+│   ├── local/                 # 本地材料；不提交
+│   └── test/                  # 一次性验证材料；不提交
 ├── .tmp/                      # 临时文件；本地保留，不提交
 ├── server/                    # NestJS API、邮件/媒体 worker 与迁移
 ├── mobile/                    # Flutter 客户端（M0 创建）
@@ -48,12 +52,12 @@
 | `infra/` | Compose、环境模板；Caddy 与部署配置待接入 |
 | `script/` | 可复用的开发、检查、seed 脚本；按需创建，当前不存在 |
 | `test/` | 服务端 Vitest 单元与集成测试、合成夹具；集成用例缺 `TEST_*` 时明确跳过；本地材料放 `test/local/` |
-| `docs/` | 开发计划、评审、归档；本地保留，不入库 |
+| `docs/` | 开发文档与计划：`devpack_R0.1/`（7 份阅读文档与归档）与 `plan/`（计划）入库；`local/`、`test/` 为本地材料，不提交 |
 
 ## 提交边界
 
-- 文档只提交 `README.md`（项目介绍）和 `STRUCTURE.md`（项目结构介绍）。
-- `docs/`、`test/local/`、`.tmp/`、`.env`、构建产物不提交。测试代码和合成夹具可逐文件检查后提交。
+- 仓库文档包括 `README.md`（项目介绍）、`STRUCTURE.md`（项目结构介绍）、`docs/devpack_R0.1/`（阅读文档）与 `docs/plan/`（计划）。
+- `docs/local/`、`docs/test/`、`test/local/`、`.tmp/`、`.env`、构建产物不提交。测试代码和合成夹具可逐文件检查后提交。
 - 契约文件、`script/` 和后续应用代码按需提交。
 - `AGENTS.md` 随仓库分发，供各工作树的执行模型读取。
 - CI 定义在 `.github/workflows/ci.yml`，在 push 与 pull_request 时运行 server 与 android 两个作业；仅使用合成测试凭据。
