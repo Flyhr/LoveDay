@@ -1462,6 +1462,8 @@ FILES：
 
 **RGBA 100 MP 完整转码候选 policy 对照（2026-12-15）。** 按审核建议，仅临时挂载 `memory=1024MiB + area=101MP`（其余 `map=512MiB`、`disk=768MiB` 等保持原值；与原 `policy.xml` 仅有这两行差异），容器仍保持 2 GiB 内存 / 1 GiB tmpfs / 2 CPU，对 10000×10000 半透明 RGBA 样本执行当前生产命令 `- -auto-orient -strip png:-`，不添加 `png:color-type` 等其他编码参数。两次运行均退出码 1、无信号、非 OOM：cgroup `memory.peak` 分别为 1,812,467,712 B（约 1729 MiB）和 1,812,312,064 B（约 1728 MiB），tmpfs 采样峰值均为 781,772 KiB（约 763.5 MiB）；固定诊断为 `cache resources exhausted`（OpenPixelCache/4075）及 `No IDATs written into file`，仅产生 81 字节 PNG 头部片段（无 IDAT，不是有效输出），无法核对最终分辨率和透明度保留。tmpfs 峰值接近 policy `disk=768MiB`（786,432 KiB），本轮未修改或验证 `disk` 参数，不对此作单一额度归因。该候选 policy 下 RGBA 完整转码仍失败，M4-4 阻塞保留；产品代码、镜像、仓库 `policy.xml` 与契约均未修改，未连接存储、数据库或 API。详见 `docs/test/m44-png-isolated-compare-20261215.md` 及 `docs/test/m44-png-rgba-full-candidate-20261215-run1.jsonl`、`run2.jsonl`。
 
+**图片总像素上限调整为 40,000,000（2026-12-16）。** 用户确认将全局图片总像素上限从 100,000,000 调整为 **40,000,000（4000 万，含等号允许）**，适用于所有支持的静态图片格式；单文件 20 MiB、单边 100,000 像素、正式图片输出 128 MiB、`PIXEL_LIMIT_EXCEEDED`/`OUTPUT_TOO_LARGE` 异步失败语义和现有提示文案不变。隔离实测（原 `policy.xml`、当前生产命令、2 GiB 内存 / 1 GiB tmpfs / 2 CPU）：40 MP RGB/RGBA 完整转码、40 MP 多种宽高比（含 `100000×400`、`400×100000`）与缩略图路径全部通过；42/44 MP RGBA 单一样本通过，45 MP RGBA 起失败，50 MP RGB 通过但 60 MP RGB 失败；为避免靠近失败边界选定 40,000,000。已同步 `openapi.yaml`、`contracts/error-codes.yaml`、`API.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`server/src/media/media-image-codec.ts` 与 `test/server/media/media-image-codec.test.ts`（边界用例：恰好 40,000,000 允许、40,008,000 拒绝）。`npm run typecheck`、`npm run build`、`tsc -p tsconfig.test.json` 退出 0；按仓库规则未运行 Vitest 定向单测。证据见 `docs/test/m44-png-threshold-sweep-20261216.jsonl`、`m44-png-threshold-fine-20261216.jsonl`、`m44-png-threshold-shapes-20261216.jsonl`。
+
 ## 可复用的 Orca 编排规则
 
 ### 后续任务的角色配置
