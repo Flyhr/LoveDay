@@ -6,7 +6,7 @@ import {
 import { runImageProcess } from './media-image-process';
 import type { ProcessedImageMimeType } from './media-image-storage';
 
-const MAX_PIXELS = 100_000_000;
+const MAX_PIXELS = 40_000_000;
 const MAX_DIMENSION = 100_000;
 // libjpeg-turbo 的 JPEG 编码器把单边限制在 65500 像素。无透明通道的
 // HEIC/HEIF 超过该边时改转 PNG 保留完整分辨率；恰好等于 65500 仍可编码。
@@ -209,7 +209,7 @@ export async function processMediaImage(
   if (inputProbe.frames !== 1) {
     return rejected('ANIMATED');
   }
-  // 宽高任一超过 100000 或总像素超过 1 亿都属于像素上限；恰好等于允许。
+  // 宽高任一超过 100000 或总像素超过 4000 万都属于像素上限；恰好等于允许。
   if (
     inputProbe.width > MAX_DIMENSION ||
     inputProbe.height > MAX_DIMENSION ||
