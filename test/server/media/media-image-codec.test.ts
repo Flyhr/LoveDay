@@ -51,3 +51,40 @@ describe('processMediaImage PNG early dimension check', () => {
     expect(runImageProcessMock.mock.calls[0]?.[0]).toContain('identify');
   });
 });
+
+describe('processMediaImage total pixel limit', () => {
+  it('rejects a PNG above 40,000,000 pixels after input probing', async () => {
+    runImageProcessMock.mockResolvedValueOnce({
+      outcome: 'SUCCEEDED',
+      bytes: Buffer.from('PNG|1|8000|5001|Undefined|srgb 3.0'),
+    });
+    const png = buildPng({ width: 8000, height: 5001 });
+    await expect(
+      processMediaImage(png, 'image/png', 'FULL'),
+    ).resolves.toEqual({
+      outcome: 'REJECTED',
+      reason: 'PIXEL_LIMIT_EXCEEDED',
+    });
+    expect(runImageProcessMock).toHaveBeenCalledTimes(1);
+    expect(runImageProcessMock.mock.calls[0]?.[0]).toContain('identify');
+  });
+
+  it('allows exactly 40,000,000 pixels to reach processing', async () => {
+    runImageProcessMock
+      .mockResolvedValueOnce({
+        outcome: 'SUCCEEDED',
+        bytes: Buffer.from('PNG|1|8000|5000|Undefined|srgb 3.0'),
+      })
+      .mockResolvedValueOnce({
+        outcome: 'DEPENDENCY_UNAVAILABLE',
+      });
+    const png = buildPng({ width: 8000, height: 5000 });
+    await expect(
+      processMediaImage(png, 'image/png', 'FULL'),
+    ).resolves.toEqual({
+      outcome: 'RETRYABLE',
+      reason: 'DEPENDENCY_UNAVAILABLE',
+    });
+    expect(runImageProcessMock).toHaveBeenCalledTimes(2);
+  });
+});
