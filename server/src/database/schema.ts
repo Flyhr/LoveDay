@@ -92,11 +92,35 @@ export interface MediaTable {
 
 export interface EntryMediaTable {
   notebook_id: string;
+  entry_id: string;
   media_id: string;
+  position: number;
 }
 
 export interface MediaRecycleBinTable {
+  id: string;
+  notebook_id: string;
   media_id: string;
+  original_entry_id: string;
+  removed_at: Date;
+}
+
+export interface EntryMediaRecycleConfirmationsTable {
+  id: string;
+  user_id: string;
+  notebook_id: string;
+  entry_id: string;
+  entry_version: number;
+  edit_hash: string;
+  request_hash: string;
+  idempotency_key: string;
+  blocked_attachments: unknown;
+  used_bytes: string;
+  remaining_bytes: string;
+  created_at: Date;
+  expires_at: Date;
+  retain_until: Date;
+  used_at: Date | null;
 }
 
 export interface VerificationCodesTable {
@@ -174,6 +198,7 @@ export interface Database {
   media: MediaTable;
   entry_media: EntryMediaTable;
   media_recycle_bin: MediaRecycleBinTable;
+  entry_media_recycle_confirmations: EntryMediaRecycleConfirmationsTable;
   idempotency_keys: IdempotencyKeysTable;
   registration_idempotency: RegistrationIdempotencyTable;
   email_outbox: EmailOutboxTable;

@@ -8,11 +8,14 @@ export type PublicErrorCode =
   | 'NOT_FOUND'
   | 'INVALID_CURSOR'
   | 'VERSION_CONFLICT'
+  | 'ORIGINAL_ENTRY_UNAVAILABLE'
+  | 'ATTACHMENT_LIMIT_EXCEEDED'
   | 'MEDIA_NOT_READY'
   | 'MEDIA_IN_USE'
   | 'MEDIA_STATE_CONFLICT'
   | 'FILE_TOO_LARGE'
   | 'QUOTA_EXCEEDED'
+  | 'RECYCLE_BIN_QUOTA_EXCEEDED'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'ENTRY_NOT_DELETED'
   | 'PURGE_EXPIRED'
@@ -104,6 +107,32 @@ export function fileTooLarge(): ApiError {
 
 export function quotaExceeded(): ApiError {
   return new ApiError('QUOTA_EXCEEDED', 413, '日常存储空间不足，请清理后重试');
+}
+
+export function recycleBinQuotaExceeded(details: unknown): ApiError {
+  return new ApiError(
+    'RECYCLE_BIN_QUOTA_EXCEEDED',
+    413,
+    '回收站空间不足，请确认永久删除放不下的附件',
+    undefined,
+    details,
+  );
+}
+
+export function originalEntryUnavailable(): ApiError {
+  return new ApiError(
+    'ORIGINAL_ENTRY_UNAVAILABLE',
+    409,
+    '原日记当前不可写入，无法恢复附件',
+  );
+}
+
+export function attachmentLimitExceeded(): ApiError {
+  return new ApiError(
+    'ATTACHMENT_LIMIT_EXCEEDED',
+    409,
+    '原日记附件数量已达上限',
+  );
 }
 
 export function unsupportedMediaType(): ApiError {

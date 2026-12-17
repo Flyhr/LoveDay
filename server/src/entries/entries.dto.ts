@@ -121,6 +121,13 @@ export const updateEntrySchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.replaceMedia !== true && value.mediaIds.length > 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['replaceMedia'],
+        message: 'replaceMedia must be true when mediaIds is not empty',
+      });
+    }
     if (
       value.permanentDeleteMediaIds !== undefined &&
       value.permanentDeleteMediaIds.length > 0 &&
@@ -150,6 +157,19 @@ export function parseEntryIdempotencyKey(value: unknown): string {
   return parseIdempotencyKey(value);
 }
 
+export interface MediaSummary {
+  id: string;
+  kind: 'IMAGE' | 'AUDIO' | 'VIDEO' | 'FILE';
+  mimeType: string;
+  sizeBytes: number;
+  displayName: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+  thumbStatus: 'PENDING' | 'READY' | 'FAILED' | 'NOT_APPLICABLE';
+}
+
 export interface EntrySummary {
   notebookId: string;
   isAuthor: boolean;
@@ -158,7 +178,7 @@ export interface EntrySummary {
   recordDate: string;
   title: string;
   bodyPreview: string;
-  media: [];
+  media: MediaSummary[];
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -177,7 +197,7 @@ export interface Entry {
   recordDate: string;
   title: string;
   body: string;
-  media: [];
+  media: MediaSummary[];
   version: number;
   createdAt: string;
   updatedAt: string;

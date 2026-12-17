@@ -6,12 +6,14 @@ import { AccessTokenIdentity } from '../auth/access-token.service';
 import { AuthRateLimitService } from '../auth/auth-rate-limit.service';
 import { AuthService } from '../auth/auth.service';
 import {
+  ApiError,
   confirmationInvalid,
   entryNotDeleted,
   idempotencyConflict,
-  mediaNotReady,
+  mediaStateConflict,
   notFound,
   purgeExpired,
+  recycleBinQuotaExceeded,
   versionConflict,
 } from '../common/api-error';
 import { rethrowDependencyError } from '../common/database-error';
@@ -32,6 +34,7 @@ import {
   ListDeletedEntriesQueryDto,
   ListEntriesQueryDto,
   ListOfflineEntriesQueryDto,
+  MediaSummary,
   OfflineEntry,
   OfflineEntryPage,
   UpdateEntryDto,
@@ -43,6 +46,32 @@ import {
   OfflineEntryCursorPosition,
 } from './entries.cursor';
 import { readableEntryPredicate } from './entry-access';
+import {
+  assertBindableMedia,
+  insertEntryMediaRows,
+  loadEntryMediaSummaries,
+  lockMediaRowsByIds,
+  markFirstBoundIfNeeded,
+  readEntryMediaIds,
+  stripEntryMediaThumbnailUrls,
+  type LockedMediaRow,
+} from './entry-media';
+import {
+  detailsFromChallenge,
+  insertRecycleQuotaChallenge,
+  loadChallengeByIdForUpdate,
+  loadChallengeByKeyForUpdate,
+  lockRecycleQuota,
+  markChallengeUsed,
+  parseBlockedAttachments,
+  parseConfirmationTokenId,
+  readRecycleBinUsedBytes,
+  RECYCLE_BIN_LIMIT_BYTES,
+  type ConfirmationRow,
+  type RecycleBinQuotaDetails,
+} from './entry-media-confirmation';
+import { enqueueMediaJob } from '../media/media-jobs';
+import { stopMediaProcessingJobs } from '../media/media-processing-stop';
 
 interface EntryRowBase {
   id: string;
@@ -94,6 +123,21 @@ interface IdempotentWriteResult<T> {
   replayed: boolean;
 }
 
+interface IdempotentWriteResponse<T> {
+  status: number;
+  body: T;
+  snapshotBody?: T;
+}
+
+type UpdateOutcome =
+  | { kind: 'replayed'; entry: Entry }
+  | { kind: 'written'; entry: Entry }
+  | { kind: 'quotaExceeded'; details: RecycleBinQuotaDetails };
+
+type UpdateMutationOutcome =
+  | { kind: 'entry'; entry: Entry }
+  | { kind: 'quotaExceeded'; details: RecycleBinQuotaDetails };
+
 const IDEMPOTENCY_KEY_INFO = 'loveday-entry-idempotency:v1';
 
 @Injectable()
@@ -132,9 +176,16 @@ export class EntriesService {
       const hasMore = rows.length > query.limit;
       const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
       const last = pageRows[pageRows.length - 1];
+      const mediaByEntry = await loadEntryMediaSummaries(
+        this.database.db,
+        pageRows.map((row) => row.id),
+        true,
+      );
 
       return {
-        items: pageRows.map((row) => toEntrySummary(row, identity.userId)),
+        items: pageRows.map((row) =>
+          toEntrySummary(row, identity.userId, mediaByEntry.get(row.id) ?? []),
+        ),
         nextCursor:
           hasMore && last !== undefined
             ? this.cursors.encodeEntries(filters, {
@@ -169,10 +220,19 @@ export class EntriesService {
       const hasMore = rows.length > query.limit;
       const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
       const last = pageRows[pageRows.length - 1];
+      const mediaByEntry = await loadEntryMediaSummaries(
+        this.database.db,
+        pageRows.map((row) => row.id),
+        true,
+      );
 
       return {
         items: pageRows.map((row) =>
-          toDeletedEntrySummary(row, identity.userId),
+          toDeletedEntrySummary(
+            row,
+            identity.userId,
+            mediaByEntry.get(row.id) ?? [],
+          ),
         ),
         nextCursor:
           hasMore && last !== undefined
@@ -256,7 +316,15 @@ export class EntriesService {
         throw notFound();
       }
 
-      return toEntry(row, identity.userId);
+      const mediaByEntry = await loadEntryMediaSummaries(
+        this.database.db,
+        [row.id],
+        true,
+      );
+      return {
+        ...toEntry(row, identity.userId),
+        media: mediaByEntry.get(row.id) ?? [],
+      };
     });
   }
 
@@ -324,7 +392,16 @@ export class EntriesService {
             },
             async () => {
               if (input.mediaIds.length > 0) {
-                throw mediaNotReady();
+                const lockedMedia = await lockMediaRowsByIds(
+                  transaction,
+                  input.mediaIds,
+                );
+                assertBindableMedia(
+                  lockedMedia,
+                  input.mediaIds,
+                  identity.userId,
+                  input.notebookId,
+                );
               }
               const entryId = randomUUID();
               await transaction
@@ -343,12 +420,31 @@ export class EntriesService {
                   purge_after: null,
                 })
                 .execute();
+              if (input.mediaIds.length > 0) {
+                for (const mediaId of input.mediaIds) {
+                  await markFirstBoundIfNeeded(
+                    transaction,
+                    input.notebookId,
+                    mediaId,
+                  );
+                }
+                await insertEntryMediaRows(
+                  transaction,
+                  input.notebookId,
+                  entryId,
+                  input.mediaIds,
+                );
+              }
               const entry = await this.loadEntry(
                 transaction,
                 entryId,
                 identity.userId,
               );
-              return { status: 201, body: entry };
+              return {
+                status: 201,
+                body: entry,
+                snapshotBody: stripEntryMediaThumbnailUrls(entry),
+              };
             },
           ),
       );
@@ -382,58 +478,111 @@ export class EntriesService {
           ...(input.replaceMedia === true ? ['replaceMedia:true'] : []),
         ],
       );
+      const editHash = this.fingerprint('update', entryId, input.version, [
+        input.recordDate,
+        input.title,
+        input.body,
+        input.mediaIds,
+        ...(input.replaceMedia === true ? ['replaceMedia:true'] : []),
+      ]);
 
-      const result = await this.database.db.transaction().execute(
-        async (transaction) =>
-          this.writeIdempotently(
+      const outcome = await this.database.db
+        .transaction()
+        .execute(async (transaction): Promise<UpdateOutcome> => {
+          await lockIdempotencyKey(
+            transaction,
+            identity.userId,
+            idempotencyKey,
+          );
+          if (input.replaceMedia === true) {
+            await lockRecycleQuota(transaction, identity.userId);
+          }
+          await this.lockOwnedEntryNotebook(
+            transaction,
+            identity.userId,
+            entryId,
+          );
+
+          const existing = await transaction
+            .selectFrom('idempotency_keys')
+            .selectAll()
+            .select(sql<boolean>`"expires_at" <= now()`.as('expired'))
+            .where('user_id', '=', identity.userId)
+            .where('key', '=', idempotencyKey)
+            .forUpdate()
+            .executeTakeFirst();
+
+          if (existing !== undefined && !existing.expired) {
+            if (
+              existing.request_hash !== requestHash ||
+              existing.response_status === null
+            ) {
+              throw idempotencyConflict();
+            }
+            return {
+              kind: 'replayed',
+              entry: existing.response_body as Entry,
+            };
+          }
+
+          const priorChallenge = await loadChallengeByKeyForUpdate(
+            transaction,
+            identity.userId,
+            idempotencyKey,
+          );
+          if (priorChallenge !== undefined) {
+            if (priorChallenge.request_hash !== requestHash) {
+              throw idempotencyConflict();
+            }
+            return {
+              kind: 'quotaExceeded',
+              details: detailsFromChallenge(priorChallenge),
+            };
+          }
+
+          const mutation = await this.performUpdate(
+            transaction,
+            identity.userId,
+            entryId,
+            input,
+            { idempotencyKey, requestHash, editHash },
+          );
+          if (mutation.kind === 'quotaExceeded') {
+            return mutation;
+          }
+
+          await this.saveIdempotencyResult(
             transaction,
             identity.userId,
             idempotencyKey,
             requestHash,
-            async () => {
-              await this.lockOwnedEntryNotebook(
-                transaction,
-                identity.userId,
-                entryId,
-              );
-            },
-            async () => {
-              this.assertTextOnlyUpdate(input);
-              const updated = await transaction
-                .updateTable('entries')
-                .set({
-                  record_date: input.recordDate,
-                  title: input.title,
-                  body: input.body,
-                  version: sql<number>`"entries"."version" + 1`,
-                  updated_at: sql<Date>`now()`,
-                })
-                .where('id', '=', entryId)
-                .where('author_user_id', '=', identity.userId)
-                .where(this.writableEntryCondition(identity.userId))
-                .where('deleted_at', 'is', null)
-                .where('version', '=', input.version)
-                .returning('id')
-                .executeTakeFirst();
-              if (updated === undefined) {
-                await this.throwLiveEntryMiss(
-                  transaction,
-                  identity.userId,
-                  entryId,
-                );
-              }
-              const entry = await this.loadEntry(
-                transaction,
-                entryId,
-                identity.userId,
-              );
-              return { status: 200, body: entry };
-            },
-          ),
-      );
+            existing !== undefined,
+            200,
+            stripEntryMediaThumbnailUrls(mutation.entry),
+          );
+          return { kind: 'written', entry: mutation.entry };
+        });
 
-      this.logWrite(result.replayed, 'update', identity.userId, entryId);
-      return result.value;
+      if (outcome.kind === 'quotaExceeded') {
+        this.logger.info(
+          {
+            operation: 'update',
+            userId: identity.userId,
+            entryId,
+            outcome: 'RECYCLE_BIN_QUOTA_EXCEEDED',
+          },
+          'entry update rejected',
+        );
+        throw recycleBinQuotaExceeded(outcome.details);
+      }
+
+      this.logWrite(
+        outcome.kind === 'replayed',
+        'update',
+        identity.userId,
+        entryId,
+      );
+      return outcome.entry;
     });
   }
 
@@ -546,7 +695,11 @@ export class EntriesService {
                 entryId,
                 identity.userId,
               );
-              return { status: 200, body: entry };
+              return {
+                status: 200,
+                body: entry,
+                snapshotBody: stripEntryMediaThumbnailUrls(entry),
+              };
             },
           ),
       );
@@ -556,16 +709,280 @@ export class EntriesService {
     });
   }
 
-  private assertTextOnlyUpdate(input: UpdateEntryDto): void {
-    if (
-      input.replaceMedia === true ||
-      input.mediaIds.length > 0 ||
-      (input.permanentDeleteMediaIds?.length ?? 0) > 0
-    ) {
-      throw mediaNotReady();
+  private async performUpdate(
+    transaction: Transaction<Database>,
+    userId: string,
+    entryId: string,
+    input: UpdateEntryDto,
+    context: {
+      idempotencyKey: string;
+      requestHash: string;
+      editHash: string;
+    },
+  ): Promise<UpdateMutationOutcome> {
+    const entryRow = await transaction
+      .selectFrom('entries')
+      .select(['id', 'notebook_id', 'version', 'deleted_at'])
+      .where('id', '=', entryId)
+      .where('author_user_id', '=', userId)
+      .where(this.writableEntryCondition(userId))
+      .forUpdate()
+      .executeTakeFirst();
+    if (entryRow === undefined || entryRow.deleted_at !== null) {
+      throw notFound();
     }
-    if (input.confirmationToken !== undefined) {
-      throw confirmationInvalid();
+    if (entryRow.version !== input.version) {
+      throw versionConflict();
+    }
+    const notebookId = entryRow.notebook_id;
+    const permanentDeleteIds = input.permanentDeleteMediaIds ?? [];
+    const hasConfirmationToken = input.confirmationToken !== undefined;
+
+    if (input.replaceMedia !== true) {
+      if (input.mediaIds.length > 0) {
+        throw new ApiError('VALIDATION_ERROR', 400, '请求参数不合法');
+      }
+      if (hasConfirmationToken || permanentDeleteIds.length > 0) {
+        throw confirmationInvalid();
+      }
+      await this.updateEntryText(transaction, userId, entryId, input);
+      const entry = await this.loadEntry(transaction, entryId, userId);
+      return { kind: 'entry', entry };
+    }
+
+    const oldIds = await readEntryMediaIds(transaction, entryId);
+    const desiredIds = input.mediaIds;
+    const lockedRows = await lockMediaRowsByIds(transaction, [
+      ...oldIds,
+      ...desiredIds,
+    ]);
+    assertBindableMedia(lockedRows, desiredIds, userId, notebookId);
+    const oldSet = new Set(oldIds);
+    const desiredSet = new Set(desiredIds);
+    const removedIds = oldIds.filter((id) => !desiredSet.has(id));
+    const permanentSet = new Set(permanentDeleteIds);
+
+    let challenge: ConfirmationRow | undefined;
+    if (hasConfirmationToken || permanentDeleteIds.length > 0) {
+      if (!hasConfirmationToken || permanentDeleteIds.length === 0) {
+        throw confirmationInvalid();
+      }
+      const challengeId = parseConfirmationTokenId(input.confirmationToken!);
+      if (challengeId === undefined) {
+        throw confirmationInvalid();
+      }
+      challenge = await loadChallengeByIdForUpdate(transaction, challengeId);
+      if (
+        challenge === undefined ||
+        challenge.user_id !== userId ||
+        !challenge.token_active ||
+        challenge.used_at !== null ||
+        challenge.notebook_id !== notebookId ||
+        challenge.entry_id !== entryId ||
+        challenge.entry_version !== input.version ||
+        challenge.edit_hash !== context.editHash
+      ) {
+        throw confirmationInvalid();
+      }
+      const storedBlockedIds = new Set(
+        parseBlockedAttachments(challenge.blocked_attachments).map(
+          (item) => item.mediaId,
+        ),
+      );
+      if (
+        permanentDeleteIds.some(
+          (mediaId) => !storedBlockedIds.has(mediaId) || desiredSet.has(mediaId),
+        )
+      ) {
+        throw confirmationInvalid();
+      }
+    }
+
+    const candidates: LockedMediaRow[] = [];
+    if (removedIds.length > 0) {
+      const otherReferences = await transaction
+        .selectFrom('entry_media')
+        .select('media_id')
+        .where('notebook_id', '=', notebookId)
+        .where('entry_id', '<>', entryId)
+        .where('media_id', 'in', removedIds)
+        .execute();
+      const sharedIds = new Set(otherReferences.map((row) => row.media_id));
+      for (const mediaId of removedIds) {
+        if (sharedIds.has(mediaId)) {
+          continue;
+        }
+        const media = lockedRows.get(mediaId);
+        if (media === undefined) {
+          throw notFound();
+        }
+        candidates.push(media);
+      }
+    }
+
+    if (challenge !== undefined) {
+      const candidateIds = new Set(candidates.map((media) => media.id));
+      if (permanentDeleteIds.some((mediaId) => !candidateIds.has(mediaId))) {
+        throw confirmationInvalid();
+      }
+    }
+
+    const usage = new Map<string, { used: number; remaining: number }>();
+    for (const media of candidates) {
+      const uploader = media.uploader_user_id ?? userId;
+      if (!usage.has(uploader)) {
+        const used = await readRecycleBinUsedBytes(transaction, uploader);
+        usage.set(uploader, {
+          used,
+          remaining: Math.max(0, RECYCLE_BIN_LIMIT_BYTES - used),
+        });
+      }
+    }
+
+    const fits: LockedMediaRow[] = [];
+    const blocked: LockedMediaRow[] = [];
+    for (const media of candidates) {
+      if (challenge !== undefined && permanentSet.has(media.id)) {
+        continue;
+      }
+      const uploader = media.uploader_user_id ?? userId;
+      const quota = usage.get(uploader)!;
+      const sizeBytes = Number(media.size_bytes);
+      if (sizeBytes <= quota.remaining) {
+        quota.remaining -= sizeBytes;
+        fits.push(media);
+      } else {
+        blocked.push(media);
+      }
+    }
+
+    if (blocked.length > 0) {
+      if (challenge !== undefined) {
+        throw confirmationInvalid();
+      }
+      const usedBytes =
+        usage.get(userId)?.used ??
+        (await readRecycleBinUsedBytes(transaction, userId));
+      const remainingBytes = Math.max(
+        0,
+        RECYCLE_BIN_LIMIT_BYTES - usedBytes,
+      );
+      const attachments = blocked.map((media) => ({
+        mediaId: media.id,
+        kind: media.kind,
+        sizeBytes: Number(media.size_bytes),
+        displayName: media.display_name,
+      }));
+      const details = await insertRecycleQuotaChallenge(transaction, {
+        userId,
+        notebookId,
+        entryId,
+        entryVersion: input.version,
+        editHash: context.editHash,
+        requestHash: context.requestHash,
+        idempotencyKey: context.idempotencyKey,
+        attachments,
+        usedBytes,
+        remainingBytes,
+      });
+      return { kind: 'quotaExceeded', details };
+    }
+
+    await transaction
+      .deleteFrom('entry_media')
+      .where('entry_id', '=', entryId)
+      .where('notebook_id', '=', notebookId)
+      .execute();
+    for (const mediaId of desiredIds) {
+      if (!oldSet.has(mediaId)) {
+        await markFirstBoundIfNeeded(transaction, notebookId, mediaId);
+      }
+    }
+    await insertEntryMediaRows(
+      transaction,
+      notebookId,
+      entryId,
+      desiredIds,
+    );
+
+    for (const media of fits) {
+      await transaction
+        .insertInto('media_recycle_bin')
+        .values({
+          id: randomUUID(),
+          notebook_id: notebookId,
+          media_id: media.id,
+          original_entry_id: entryId,
+          removed_at: sql<Date>`clock_timestamp()`,
+        })
+        .execute();
+    }
+
+    if (challenge !== undefined) {
+      let runAfter: Date | undefined;
+      for (const media of candidates) {
+        if (!permanentSet.has(media.id)) {
+          continue;
+        }
+        await stopMediaProcessingJobs(transaction, media.id);
+        const updated = await transaction
+          .updateTable('media')
+          .set({
+            status: 'DELETING',
+            version: sql<number>`version + 1`,
+            updated_at: sql<Date>`clock_timestamp()`,
+          })
+          .where('id', '=', media.id)
+          .where('notebook_id', '=', notebookId)
+          .where('status', 'not in', ['DELETING', 'DELETED'])
+          .returning('id')
+          .executeTakeFirst();
+        if (updated === undefined) {
+          throw mediaStateConflict();
+        }
+        if (runAfter === undefined) {
+          const now = await transaction
+            .selectNoFrom([sql<Date>`clock_timestamp()`.as('now')])
+            .executeTakeFirstOrThrow();
+          runAfter = now.now;
+        }
+        await enqueueMediaJob(transaction, media.id, {
+          kind: 'DELETE_MEDIA',
+          runAfter,
+        });
+      }
+      await markChallengeUsed(transaction, challenge.id);
+    }
+
+    await this.updateEntryText(transaction, userId, entryId, input);
+    const entry = await this.loadEntry(transaction, entryId, userId);
+    return { kind: 'entry', entry };
+  }
+
+  private async updateEntryText(
+    transaction: Transaction<Database>,
+    userId: string,
+    entryId: string,
+    input: UpdateEntryDto,
+  ): Promise<void> {
+    const updated = await transaction
+      .updateTable('entries')
+      .set({
+        record_date: input.recordDate,
+        title: input.title,
+        body: input.body,
+        version: sql<number>`"entries"."version" + 1`,
+        updated_at: sql<Date>`now()`,
+      })
+      .where('id', '=', entryId)
+      .where('author_user_id', '=', userId)
+      .where(this.writableEntryCondition(userId))
+      .where('deleted_at', 'is', null)
+      .where('version', '=', input.version)
+      .returning('id')
+      .executeTakeFirst();
+    if (updated === undefined) {
+      await this.throwLiveEntryMiss(transaction, userId, entryId);
     }
   }
 
@@ -750,7 +1167,15 @@ export class EntriesService {
     if (!row) {
       throw notFound();
     }
-    return toEntry(row, userId);
+    const mediaByEntry = await loadEntryMediaSummaries(
+      transaction,
+      [entryId],
+      true,
+    );
+    return {
+      ...toEntry(row, userId),
+      media: mediaByEntry.get(entryId) ?? [],
+    };
   }
 
   private async writeIdempotently<T>(
@@ -759,7 +1184,7 @@ export class EntriesService {
     key: string,
     requestHash: string,
     authorize: () => Promise<void>,
-    write: () => Promise<{ status: number; body: T }>,
+    write: () => Promise<IdempotentWriteResponse<T>>,
   ): Promise<IdempotentWriteResult<T>> {
     await lockIdempotencyKey(transaction, userId, key);
     // Authorize before replay; create/update lock the notebook row inside this
@@ -786,39 +1211,56 @@ export class EntriesService {
     }
 
     const result = await write();
+    await this.saveIdempotencyResult(
+      transaction,
+      userId,
+      key,
+      requestHash,
+      existing !== undefined,
+      result.status,
+      result.snapshotBody ?? result.body,
+    );
+    return { value: result.body, replayed: false };
+  }
+
+  private async saveIdempotencyResult(
+    transaction: Transaction<Database>,
+    userId: string,
+    key: string,
+    requestHash: string,
+    exists: boolean,
+    status: number,
+    body: unknown,
+  ): Promise<void> {
     const responseBody =
-      result.body === undefined
-        ? null
-        : sql<unknown>`${JSON.stringify(result.body)}::jsonb`;
+      body === undefined ? null : sql<unknown>`${JSON.stringify(body)}::jsonb`;
     const expiresAt = sql<Date>`now() + interval '30 days'`;
 
-    if (existing === undefined) {
+    if (!exists) {
       await transaction
         .insertInto('idempotency_keys')
         .values({
           user_id: userId,
           key,
           request_hash: requestHash,
-          response_status: result.status,
+          response_status: status,
           response_body: responseBody,
           expires_at: expiresAt,
         })
         .execute();
-    } else {
-      await transaction
-        .updateTable('idempotency_keys')
-        .set({
-          request_hash: requestHash,
-          response_status: result.status,
-          response_body: responseBody,
-          expires_at: expiresAt,
-        })
-        .where('user_id', '=', userId)
-        .where('key', '=', key)
-        .execute();
+      return;
     }
-
-    return { value: result.body, replayed: false };
+    await transaction
+      .updateTable('idempotency_keys')
+      .set({
+        request_hash: requestHash,
+        response_status: status,
+        response_body: responseBody,
+        expires_at: expiresAt,
+      })
+      .where('user_id', '=', userId)
+      .where('key', '=', key)
+      .execute();
   }
 
   private fingerprint(
@@ -1033,7 +1475,11 @@ export class EntriesService {
   }
 }
 
-function toEntrySummary(row: ActiveEntryRow, userId: string): EntrySummary {
+function toEntrySummary(
+  row: ActiveEntryRow,
+  userId: string,
+  media: MediaSummary[],
+): EntrySummary {
   return {
     notebookId: row.notebook_id,
     isAuthor: row.author_user_id === userId,
@@ -1042,7 +1488,7 @@ function toEntrySummary(row: ActiveEntryRow, userId: string): EntrySummary {
     recordDate: row.record_date,
     title: row.title,
     bodyPreview: row.body_preview,
-    media: [],
+    media,
     version: row.version,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -1052,9 +1498,10 @@ function toEntrySummary(row: ActiveEntryRow, userId: string): EntrySummary {
 function toDeletedEntrySummary(
   row: DeletedEntryRow,
   userId: string,
+  media: MediaSummary[],
 ): DeletedEntrySummary {
   return {
-    ...toEntrySummary(row, userId),
+    ...toEntrySummary(row, userId, media),
     deletedAt: row.deleted_at_text,
     purgeAfter: row.purge_after_text,
   };
