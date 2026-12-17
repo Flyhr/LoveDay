@@ -184,6 +184,8 @@
 - 成功：200 RecycleBinPage。
 - 错误：VALIDATION_ERROR、INVALID_CURSOR、UNAUTHENTICATED、RATE_LIMITED、INTERNAL_ERROR、SERVICE_UNAVAILABLE。
 
+实现说明：2026-12-16 的日记媒体绑定切片已实现移除最后引用入回收站、回收站配额与首次 413 确认流程；本列表端点、恢复端点与 30 天到期物理清理尚未实现，留待后续切片。
+
 ### POST /me/media/recycle-bin/{id}/restore
 
 将本人回收站中的附件恢复到原日记末尾。非本人、非作者或失去访问资格统一 404；仅对当前用户可披露的、未过 purgeAfter 的墓碑或归档本状态返回 409 ORIGINAL_ENTRY_UNAVAILABLE；再校验期限、版本、日常配额及 20 个附件上限。
@@ -193,6 +195,8 @@
 - JSON 请求体：RecycleBinRestore。
 - 成功：200 Entry。
 - 错误：VALIDATION_ERROR、UNAUTHENTICATED、NOT_FOUND、VERSION_CONFLICT、ORIGINAL_ENTRY_UNAVAILABLE、ATTACHMENT_LIMIT_EXCEEDED、IDEMPOTENCY_CONFLICT、PURGE_EXPIRED、QUOTA_EXCEEDED、RATE_LIMITED、INTERNAL_ERROR、SERVICE_UNAVAILABLE。
+
+实现说明：本恢复端点尚未实现，留待后续回收站切片；当前契约描述目标行为。
 
 ### GET /notebooks
 
@@ -249,7 +253,7 @@
 - 成功：201 Entry。
 - 错误：VALIDATION_ERROR、UNAUTHENTICATED、MEDIA_NOT_READY、IDEMPOTENCY_CONFLICT、RATE_LIMITED、INTERNAL_ERROR、NOT_FOUND、SERVICE_UNAVAILABLE。
 
-实现说明：可写本为当前用户拥有的个人本，或当前用户作为成员的活跃情侣本；已归档情侣本、非成员和未知本统一 404 `NOT_FOUND`。标题允许空串；正文必须包含非空白文字并按原样保存，不 trim；`recordDate` 按 `YYYY-MM-DD` 写入 SQL `date`。媒体关联开放后，`mediaIds` 仅可引用保留期内的 READY 媒体；已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的 READY）不能再绑定，返回 404 `NOT_FOUND`，不返回 `MEDIA_NOT_READY`；已成功的同键同请求仍重放原 201。当前文字阶段 `mediaIds` 必须为空数组，非空返回 409 `MEDIA_NOT_READY`，不静默忽略。`Idempotency-Key` 必填 16–128 字符，成功 201 的状态与 Entry 快照按用户与键在同一事务保存 30 天；同键同请求重放原 201，不同请求返回 409 `IDEMPOTENCY_CONFLICT`，失败请求不保留幂等记录。写入在幂等 advisory lock 之后锁定目标本行并重新校验写资格与归档状态；重放前仍重新校验，失去资格或本已归档时不重放，但不因原写入产生的版本或墓碑状态拒绝重放。
+实现说明：可写本为当前用户拥有的个人本，或当前用户作为成员的活跃情侣本；已归档情侣本、非成员和未知本统一 404 `NOT_FOUND`。标题允许空串；正文必须包含非空白文字并按原样保存，不 trim；`recordDate` 按 `YYYY-MM-DD` 写入 SQL `date`。`mediaIds` 最多 20 个唯一 UUID，按请求顺序保存位置；只能引用当前用户上传、同一日记本、保留期内的 READY 媒体。媒体非 READY 返回 409 `MEDIA_NOT_READY`；不存在、跨本、非上传人、回收站条目或已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的 READY）返回 404 `NOT_FOUND`，不返回 `MEDIA_NOT_READY`。首次绑定时在媒体上写入一次 `first_bound_at`，重放和共享引用不改写。响应按顺序返回真实 `MediaSummary`；缩略图链接仅在读取时签发，成功幂等快照不含链接。`Idempotency-Key` 必填 16–128 字符，成功 201 的状态与 Entry 快照按用户与键在同一事务保存 30 天；同键同请求重放原 201，不同请求返回 409 `IDEMPOTENCY_CONFLICT`，失败请求不保留幂等记录。写入在幂等 advisory lock 之后锁定目标本行，再按 UUID 锁定本次引用的媒体行并重新校验写资格与归档状态；重放前仍重新校验，失去资格或本已归档时不重放，但不因原写入产生的版本或墓碑状态拒绝重放。
 
 ### GET /entries
 
@@ -305,7 +309,7 @@
 - 成功：200 Entry。
 - 错误：VALIDATION_ERROR、UNAUTHENTICATED、NOT_FOUND、VERSION_CONFLICT、MEDIA_NOT_READY、IDEMPOTENCY_CONFLICT、CONFIRMATION_INVALID、RECYCLE_BIN_QUOTA_EXCEEDED、RATE_LIMITED、INTERNAL_ERROR、SERVICE_UNAVAILABLE。
 
-实现说明：仅作者可编辑可写文字日记。个人本要求所有者，情侣本要求成员且未归档；归档情侣本、非成员、非作者、墓碑或未知资源统一返回 404，旧版本返回 409 `VERSION_CONFLICT`。锁顺序为幂等 advisory lock、目标本行，再复核作者资格与归档状态。媒体关联开放后，`mediaIds` 中已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的 READY）不能再绑定，返回 404 `NOT_FOUND`，不返回 `MEDIA_NOT_READY`；已成功的同键同请求仍重放原 200。文字阶段 `mediaIds` 与 `permanentDeleteMediaIds` 必须为空，非空返回 409 `MEDIA_NOT_READY`；`replaceMedia` 缺省或 false 且 `mediaIds: []` 时保留已有附件及顺序，当前实现不修改附件；显式 `true`（包括空数组）表示按列表替换或清空，但媒体关联尚未开放，在写入前返回 409 `MEDIA_NOT_READY`，不写入也不删除附件；单独携带 `confirmationToken` 返回 409 `CONFIRMATION_INVALID`。请求指纹包含替换意图，缺省与 false 沿用变更前摘要，true 与两者不同；同键同请求重放原 200 快照，同键改变意图返回 409 `IDEMPOTENCY_CONFLICT`，不重放，也不因写入后的版本递增或后续墓碑被误拒。
+实现说明：仅作者可编辑可写日记。个人本要求所有者，情侣本要求成员且未归档；归档情侣本、非成员、非作者、墓碑或未知资源统一返回 404，旧版本返回 409 `VERSION_CONFLICT`。锁顺序为幂等 advisory lock、回收站配额 advisory lock（仅替换时）、目标本行、条目行、按 UUID 的媒体行，再复核作者资格与归档状态。`replaceMedia` 缺省或 false 时必须传 `mediaIds: []`，保留已有附件及顺序；非空 `mediaIds` 返回 400 `VALIDATION_ERROR`。显式 `replaceMedia: true` 按 `mediaIds` 顺序全量替换或清空；新引用的媒体须为当前用户上传、同一日记本、保留期内的 READY 媒体；非 READY 返回 409 `MEDIA_NOT_READY`，不存在、跨本、非上传人、回收站条目或已过期未绑定媒体返回 404 `NOT_FOUND`。编辑移除引用后，只有不再被任何条目（含 30 天墓碑）引用的媒体才进入处理：回收站仍有容量时写入上传人回收站（不上调 media.version、不删对象、日常配额不再计、改为回收站配额），恰好等于回收站 10 GiB 上限允许；容量不足时首次返回 413 `RECYCLE_BIN_QUOTA_EXCEEDED`，details 含原版本、容量、受阻附件、15 分钟有效的 `confirmationToken`（挑战保留 24 小时），不修改条目、关联或媒体。同一幂等键重放首次请求返回原 413 快照，同一幂等键改请求返回 409 `IDEMPOTENCY_CONFLICT`。确认请求必须使用新幂等键、保持首次 413 的原编辑内容与原版本，携带 `confirmationToken` 与 `permanentDeleteMediaIds`；令牌须有效未使用、全部 ID 来自令牌绑定的受阻清单且不得仍在本次 `mediaIds` 中，并须覆盖重新计算后仍放不下的全部附件，否则返回 409 `CONFIRMATION_INVALID` 且不产生部分删除。确认成功后令牌失效，未确认受阻媒体不删除，确认永久删除的媒体转 `DELETING`、版本递增并提交 `DELETE_MEDIA` 任务（本请求不访问对象存储）。单独携带 `confirmationToken` 返回 409 `CONFIRMATION_INVALID`。请求指纹包含替换意图，缺省与 false 沿用变更前摘要，true 与两者不同；同键同请求重放原 200 快照（不含缩略图链接），同键改变意图返回 409 `IDEMPOTENCY_CONFLICT`，不重放，也不因写入后的版本递增或后续墓碑被误拒。当前切片尚未实现回收站列表、恢复与 30 天到期物理清理。
 
 ### DELETE /entries/{id}
 
@@ -424,7 +428,7 @@
 | VERSION_CONFLICT | 409 | 是 | version 与当前资源不一致；媒体 complete 或取消使用新 Idempotency-Key 提交旧 version 时也返回此码 | 重新加载后合并再提交 |
 | ORIGINAL_ENTRY_UNAVAILABLE | 409 | 否 | 回收站附件的原日记对当前用户可披露但不可写：未过 purgeAfter 的墓碑或已归档的日记本 | 恢复原日记或取消恢复 |
 | ATTACHMENT_LIMIT_EXCEEDED | 409 | 否 | 恢复到原日记后混合附件数将超过 20 个 | 先在原日记移除其他附件后再恢复 |
-| MEDIA_NOT_READY | 409 | 是 | 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定或签发下载 URL（NOT_FOUND），均不返回本码 | 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体；文字阶段省略 replaceMedia 或传 false |
+| MEDIA_NOT_READY | 409 | 是 | 媒体尚未 READY，不能绑定或下载。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定或签发下载 URL（NOT_FOUND），均不返回本码 | 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体 |
 | MEDIA_IN_USE | 409 | 否 | 媒体已被日记引用，不能删除；包括引用日记已软删除、仍在 30 天墓碑期的情况 | 先解除引用（墓碑期需等待 purge） |
 | MEDIA_STATE_CONFLICT | 409 | 否 | 当前上传状态不允许该操作。上传初始化同键同请求重试时，原预留已过期或媒体状态不再是 RESERVED；仍为 RESERVED 的预留自创建满 24 小时后也不能 complete；complete 时对象未到、对象大小或声明类型与初始化不符、SHA-256 不匹配也返回此码，并保留原预留和截止时间；取消时换新键提交当前版本且媒体已处于 DELETING 或 DELETED 也返回此码，不重复清理。已受理的 PROCESSING 媒体不受预留截止限制，已成功的 complete 同键同请求重放原结果 | 在原预留期限内重新上传；已过截止或状态不允许时重新初始化上传，已进入删除流程时不重复取消 |
 | IDEMPOTENCY_CONFLICT | 409 | 否 | 相同 Idempotency-Key 对应不同请求（含注册、首次 413 后换请求体、编辑 replaceMedia 意图变化及媒体 complete/取消的不同请求） | 换新键或复用原请求 |
@@ -533,7 +537,7 @@
 | recordDate | 是 | string，格式 date |
 | title | 是 | string，最长 120 |
 | body | 是 | string，最长 20000 |
-| mediaIds | 是 | 数组〈string〉，最多项 20，元素唯一；仅可引用保留期内的 READY 媒体，过期未绑定（满 24 小时的 RESERVED 或满 7 天的 READY）返回 404 `NOT_FOUND` |
+| mediaIds | 是 | 数组〈string〉，最多项 20，元素唯一；按顺序保存位置，仅可引用当前用户上传、同一日记本、保留期内的 READY 媒体；非 READY 返回 409 `MEDIA_NOT_READY`，过期未绑定（满 24 小时的 RESERVED 或满 7 天的 READY）返回 404 `NOT_FOUND` |
 
 ### EntryUpdate
 
@@ -542,8 +546,8 @@
 | recordDate | 是 | string，格式 date |
 | title | 是 | string，最长 120 |
 | body | 是 | string，最长 20000 |
-| mediaIds | 是 | 数组〈string〉，最多项 20，元素唯一；仅可引用保留期内的 READY 媒体，过期未绑定（满 24 小时的 RESERVED 或满 7 天的 READY）返回 404 `NOT_FOUND` |
-| replaceMedia | 否 | boolean，缺省 false；仅 true 表示按 mediaIds 替换（空数组清空）。当前文字阶段为 true 返回 409 `MEDIA_NOT_READY` |
+| mediaIds | 是 | 数组〈string〉，最多项 20，元素唯一；按顺序保存位置，仅可引用当前用户上传、同一日记本、保留期内的 READY 媒体；非 READY 返回 409 `MEDIA_NOT_READY`，过期未绑定（满 24 小时的 RESERVED 或满 7 天的 READY）返回 404 `NOT_FOUND` |
+| replaceMedia | 否 | boolean，缺省 false；缺省或 false 时 `mediaIds` 必须为空数组并保留已有附件及顺序（非空返回 400 `VALIDATION_ERROR`）；仅 true 表示按 mediaIds 全量替换（空数组清空），移除最后引用进入回收站或按确认永久删除 |
 | permanentDeleteMediaIds | 否 | 数组〈string〉，最多项 20，元素唯一 |
 | confirmationToken | 否 | string，最短 32，最长 512 |
 | version | 是 | integer，最小 1 |
@@ -560,7 +564,7 @@
 | width | 是 | integer / null |
 | height | 是 | integer / null |
 | durationMs | 是 | integer / null |
-| thumbnailUrl | 是 | string / null，格式 uri |
+| thumbnailUrl | 是 | string / null，格式 uri；当前响应读取时签发的短期链接，不写入数据库或幂等快照 |
 | thumbStatus | 是 | string，PENDING / READY / FAILED / NOT_APPLICABLE |
 
 ### Entry

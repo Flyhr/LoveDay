@@ -34,7 +34,7 @@ M1 B1 Android 认证接入已在 `dev-3` 实现：发码 202、注册自动登�
 
 M2-1 个人本已在 `dev-3` 实现：新账号注册事务自动创建唯一 `PERSONAL` 本，M2-1 node-pg-migrate 迁移为已有有效账号补建，`GET /api/v1/notebooks` 提供只读分页列表并复用 M1 认证。类型检查、构建和一次性隔离验收完成；共享环境未部署。实现、回滚、命令与未验证项见[交付](DELIVERY.md#m2-1-个人本实现记录2026-12-07)。
 
-M2-2 个人文字日记只读与写入已在 `dev-3` 实现：`GET /entries`、`GET /entries/deleted`、`GET /entries/{id}`、`GET /calendar` 仅覆盖当前用户个人文字日记，复用 M1 认证、数据库异常映射、既有错误码和独立 Redis 限流；列表摘要、筛选游标、最近删除 30 天窗口与月历计数按契约处理。写入端点 `POST /entries`、`PUT /entries/{id}`、`DELETE /entries/{id}`、`POST /entries/{id}/restore` 使用严格 DTO、版本校验和现有 `idempotency_keys` 事务化重放，文字阶段拒绝附件输入，删除写 30 天墓碑，恢复校验作者、状态与到期。用户已确认成功写入的幂等结果保留 30 天。2026-12-08 在一次性隔离 PostgreSQL 16/Redis 7 完成 134 项最小验收，`npm run typecheck` 与 `npm run build` 退出 0；独立审核、共享环境部署和物理清理作业尚未完成。实现、命令、清理与未验证项见[交付](DELIVERY.md#m2-2-个人文字日记写入与统一隔离验收2026-12-08)。
+M2-2 个人文字日记只读与写入已在 `dev-3` 实现：`GET /entries`、`GET /entries/deleted`、`GET /entries/{id}`、`GET /calendar` 仅覆盖当前用户个人文字日记，复用 M1 认证、数据库异常映射、既有错误码和独立 Redis 限流；列表摘要、筛选游标、最近删除 30 天窗口与月历计数按契约处理。写入端点 `POST /entries`、`PUT /entries/{id}`、`DELETE /entries/{id}`、`POST /entries/{id}/restore` 使用严格 DTO、版本校验和现有 `idempotency_keys` 事务化重放，文字阶段曾拒绝附件输入（历史，已由 2026-12-16 日记媒体绑定切片开放账号同本 READY 媒体绑定与显式替换；回收站列表/恢复与到期清理仍待后续切片），删除写 30 天墓碑，恢复校验作者、状态与到期。用户已确认成功写入的幂等结果保留 30 天。2026-12-08 在一次性隔离 PostgreSQL 16/Redis 7 完成 134 项最小验收，`npm run typecheck` 与 `npm run build` 退出 0；独立审核、共享环境部署和物理清理作业尚未完成。实现、命令、清理与未验证项见[交付](DELIVERY.md#m2-2-个人文字日记写入与统一隔离验收2026-12-08)。
 
 ## M3 状态
 

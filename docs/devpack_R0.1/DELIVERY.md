@@ -1466,6 +1466,28 @@ FILES：
 
 **T-ENG-03 收口验收通过（2026-12-16）。** 在 `dev@2f979fa`（工作树仅有未跟踪 `.openidea/`）上按用户当轮授权执行：`node node_modules/typescript/bin/tsc --noEmit`、`node node_modules/typescript/bin/tsc`、`node node_modules/typescript/bin/tsc -p tsconfig.test.json` 均退出 0（无输出）。定向 `npm test -- test/server/media/media-image-codec.test.ts` 退出 0，1 个文件 5/5 通过；无 `TEST_*` 环境变量下 `npm test` 退出 0，7 个文件通过、4 个集成测试文件跳过，共 60 通过 / 18 跳过 / 0 失败（4 个跳过文件均为未配置 `TEST_*` 环境变量的集成测试）。无存储生产入口验收使用当前 `server/dist`（codec `e6efc49d…`、process `c921d1a0…`）、镜像 `loveday-image-processor:local`（`sha256:cdee08e6…`，容器内 `policy.xml` 与仓库 SHA-256 一致）及原 2 GiB 内存 / 1 GiB tmpfs / 2 CPU 隔离参数：8000×5000 RGBA 与 RGB、10000×4000 RGBA、400×100000 RGBA 共四个 40,000,000 像素样本均返回 SUCCEEDED，宽高/PNG 结构正确、输出 32,148–37,770 字节（≤128 MiB），RGBA 输出保留 tRNS 且独立 `identify +ping` 判定非全不透明；8000×5001（40,008,000 像素）在 `input-metadata` 探测成功后直接返回 `PIXEL_LIMIT_EXCEEDED`，steps 无完整转码；脚本 42/42 断言通过，运行前后无诊断容器残留。证据：`docs/test/m44-eng03-acceptance-20261216.cjs`、同名 `.jsonl` 与 `.md`。**结论边界：** T-ENG-03 的 40 MP PNG 阻塞可关闭；M4-4 整体仍未完成，Android 单图真机验收、开发存储凭据轮换后的存储/数据库/API 联调及其他后续任务仍待执行，不能由本轮单测与无存储隔离诊断宣称 M4-4 全部完成。
 
+### M4-5 前置：日记媒体绑定与显式替换切片（2026-12-16）
+
+在 `dev@c3c62cc` 上按用户批准的迁移、范围拆分与契约歧义处理口径实现并完成本地验证；未提交、未推送，未连接共享/生产存储或数据库，未读取 `.env`。
+
+**修改与新增：**
+- 新增增量迁移 `server/migrations/1797380000000_entry-media-recycle-confirmations.sql`：创建 `entry_media_recycle_confirmations` 保存首次 413 的原编辑/请求摘要、原版本、首次幂等键、受阻附件快照、配额用量、15 分钟令牌到期与 24 小时保留截止；`down` 删除该表；未改 `schema.sql` 或历史迁移。
+- 新增 `server/src/entries/entry-media.ts`：媒体批量读取 `MediaSummary`、按需签发缩略图 URL、绑定校验、`entry_media` 顺序写入与 `first_bound_at` 首次写入；新增 `server/src/entries/entry-media-confirmation.ts`：回收站配额统计、确定性 HMAC 确认令牌、挑战读取/失效与 413 详情构造。
+- 修改 `server/src/entries/entries.service.ts`、`entries.dto.ts`：实现 `POST /entries` 与 `PUT /entries/{id}` 的媒体绑定/显式替换/清空、移除最后引用入回收站、回收站配额与首次 413/确认永久删除、真实 `MediaSummary` 列表/详情/最近删除返回（列表批量查询避免 N+1）；快照剔除缩略图签名 URL；回收站配额与媒体行按确定锁顺序处理；确认永久删除仅转 `DELETING`、递增版本并提交 `DELETE_MEDIA` 任务，不在请求内访问对象存储。
+- 修改 `server/src/database/schema.ts`：补齐 `entry_media`/`media_recycle_bin` 列类型并新增确认挑战表类型；修改 `server/src/common/api-error.ts`、`api-exception.filter.ts`：补齐契约已有 `RECYCLE_BIN_QUOTA_EXCEEDED`、`ORIGINAL_ENTRY_UNAVAILABLE`、`ATTACHMENT_LIMIT_EXCEEDED` 的公共错误码与安全文案。
+- 修改 `openapi.yaml`、`contracts/error-codes.yaml`、`API.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`README.md` 的当前说明：移除文字阶段拒绝口径，记录绑定/替换/回收站配额/确认流程、快照与缩略图规则、迁移与锁顺序，标注历史记录被取代；保留 `GET /me/media/recycle-bin`、恢复端点与 30 天到期清理未实现说明。未改既有错误码含义、端点或依赖。
+- 测试：修改 `test/server/entries/entries-dto.test.ts` 与 `test/server/support/integration-env.ts`；新增 `test/server/integration/entries-media.int.test.ts` 覆盖创建绑定、顺序/摘要/缩略图、权限与过期/跨本/非 READY 拒绝、默认保留、显式替换/清空、共享引用、回收站配额恰好填满、首次 413 详情/幂等重放与冲突、令牌内容/版本/附件覆盖/过期/复用失效、确认后永久删除任务、过期条目不计入配额与无部分删除/无半成品。
+
+**实际命令与结果（2026-12-16）：**
+- `server/` 下 `node node_modules/typescript/bin/tsc --noEmit`、`tsc --pretty false`、`tsc -p tsconfig.test.json` 均退出 0。
+- `npm test -- test/server/entries/entries-dto.test.ts` 退出 0：14/14 通过。
+- 无 `TEST_*` 环境变量下 `npm test` 退出 0：12 个文件中 7 个通过（5 个集成文件跳过），61 通过 / 25 跳过 / 0 失败。
+- 一次性隔离 `postgres:16.16`（`loveday-m45-9f3c2a-pg`，`127.0.0.1:51117`，库 `loveday_m45_9f3c2a_test`）与 `redis:7.4.12-alpine`（`loveday-m45-9f3c2a-redis`，`127.0.0.1:51116`）下：新增集成测试 `entries-media.int.test.ts` 8/8 通过（10.44s）；带 `TEST_*` 环境全量 `npm test` 12 个文件 87/87 通过（34.85s），证据 `docs/test/m45-full-tests-20261216.log`；覆盖同账号并发移除配额锁串行化。
+- 一次性隔离库 `loveday_m45_9f3c2a_mig_test` 校验迁移 `up → down → up`：`MIGRATION_CHECK_OK`，脚本 `docs/test/m45-migration-check.ps1`；两容器已清理。
+- 本机证据摘要 `docs/test/m45-report.md`、测试脚本 `docs/test/m45-run-integration.ps1`（均为本地忽略文件，不入库）。
+
+**未实现/未验证：** `GET /me/media/recycle-bin`、`POST /me/media/recycle-bin/{id}/restore`、回收站 30 天到期物理清理 worker/调度、整篇日记墓碑到期物理清理与孤立对象巡检仍待后续切片；未做共享开发库/生产迁移、真实对象存储删除、数据库并发压测、Android/真机验收。T-FEAT-04 客户端可在本切片已开放的绑定/移除接口上恢复，但真实上传联调仍须先确认开发存储凭据轮换关闭并取得测试环境授权。
+
 ## 可复用的 Orca 编排规则
 
 ### 后续任务的角色配置

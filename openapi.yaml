@@ -1521,7 +1521,7 @@ paths:
     put:
       operationId: updateEntry
       summary: 仅作者可在可写日记本替换内容。按版本校验；只有移除最后一个引用时才将附件转入上传人的 30 天回收站（不再计入日常配额），空间不足返回 413 和确认令牌供逐文件确认。
-      description: 活跃情侣本成员可写，但仅日记作者可编辑；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。版本冲突返回 409 VERSION_CONFLICT。mediaIds 中已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的未绑定 READY）不能再绑定，返回 404 NOT_FOUND；已成功的同键同请求仍重放原结果，不受截止影响。
+      description: 活跃情侣本成员可写，但仅日记作者可编辑；归档情侣本、非成员或非作者统一返回 404 NOT_FOUND。版本冲突返回 409 VERSION_CONFLICT。replaceMedia 缺省或 false 时 mediaIds 必须为空数组并保留原附件及顺序；只有 true 才按 mediaIds 全量替换或清空。mediaIds 仅可引用当前用户上传、同一日记本、保留期内的 READY 媒体；已过期未绑定媒体（满 24 小时的 RESERVED 或满 7 天的未绑定 READY）不能再绑定，返回 404 NOT_FOUND；非 READY 返回 409 MEDIA_NOT_READY。移除最后一个引用时转入上传人 30 天回收站，回收站配额不足时首次返回 413 与确认令牌，确认后仅对确认覆盖的受阻附件永久删除并进入清理任务；已成功的同键同请求仍重放原结果，不受截止影响。
       security:
       - bearerAuth: []
       responses:
@@ -2346,7 +2346,7 @@ components:
           items: *id004
           maxItems: 20
           uniqueItems: true
-          description: 仅可引用 READY 媒体；未绑定媒体自首次进入 READY 起保留 7 天，满 7 天即不能绑定，返回 404 NOT_FOUND；已满 24 小时预留截止的 RESERVED 也不能再绑定，返回 404 NOT_FOUND。处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。满 7 天后该媒体立即退出上传人日常配额计算，不依赖后台清理；已成功的绑定请求按幂等键重放原结果，不受截止影响。
+          description: 按列表顺序保存位置；仅可引用当前用户上传、同一日记本、保留期内的 READY 媒体。非 READY 返回 409 MEDIA_NOT_READY；未绑定媒体自首次进入 READY 起保留 7 天，满 7 天即不能绑定，返回 404 NOT_FOUND；已满 24 小时预留截止的 RESERVED 也不能再绑定，返回 404 NOT_FOUND。处理耗时、重试和缩略图变化不续期，首次绑定后停止计时。满 7 天后该媒体立即退出上传人日常配额计算，不依赖后台清理；已成功的绑定请求按幂等键重放原结果，不受截止影响。
       required:
       - notebookId
       - recordDate
@@ -2364,7 +2364,7 @@ components:
         replaceMedia:
           type: boolean
           default: false
-          description: 编辑专用。缺省或 false 且 mediaIds 为空数组时不改变已有附件及顺序；只有 true 才表示按 mediaIds 全量替换，空数组表示清空。当前文字阶段 mediaIds 仍须为空；媒体关联尚未开放，true（包括空数组）在写入前返回 409 MEDIA_NOT_READY，不删除附件；文字客户端可省略此字段，新建日记不使用。
+          description: 编辑专用。缺省或 false 时必须传空数组 mediaIds 并保留已有附件及顺序，非空 mediaIds 返回 400 VALIDATION_ERROR；只有 true 才表示按 mediaIds 全量替换，空数组表示清空。编辑旧客户端可省略此字段并传空数组，新建日记不使用。移除最后一个引用转入上传人回收站；回收站配额不足时首次 413 返回 confirmationToken、原版本、容量与受阻附件，确认请求须使用新 Idempotency-Key、保持原编辑内容与原版本，并携带 permanentDeleteMediaIds 与 confirmationToken。
         permanentDeleteMediaIds:
           type: array
           items: *id004
@@ -2439,6 +2439,7 @@ components:
           - string
           - 'null'
           format: uri
+          description: 当前响应读取时签发的短期缩略图 URL；不写入数据库或幂等快照。
         thumbStatus:
           type: string
           enum:

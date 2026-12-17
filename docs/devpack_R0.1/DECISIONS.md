@@ -256,7 +256,7 @@ B1 会话策略（已实现）：
 ## M2-2 文字日记写入
 
 - 本切片只开放个人 `PERSONAL` 本文字日记的创建、编辑、软删除和恢复；情侣本、媒体、附件、账户删除联动和物理清理后置。写事务内按当前用户、notebook 所有者、`kind='PERSONAL'`、未归档和 entry 作者判断，失效或他人资源统一 404。
-- 严格 DTO：`EntryCreate`/`EntryUpdate` 拒绝未知字段；标题必填但允许空串，最长 120；正文必填、最长 20000、必须含非空白文字并按原样保存不 trim；`recordDate` 用 `YYYY-MM-DD` 写入 SQL `date`；`mediaIds` 为最多 20 个唯一 UUID；ID 由 Node `randomUUID()` 生成。文字阶段 `mediaIds`/`permanentDeleteMediaIds` 非空返回 409 `MEDIA_NOT_READY`，单独 `confirmationToken` 返回 409 `CONFIRMATION_INVALID`，不静默忽略、不写 `entry_media`。
+- 严格 DTO：`EntryCreate`/`EntryUpdate` 拒绝未知字段；标题必填但允许空串，最长 120；正文必填、最长 20000、必须含非空白文字并按原样保存不 trim；`recordDate` 用 `YYYY-MM-DD` 写入 SQL `date`；`mediaIds` 为最多 20 个唯一 UUID；ID 由 Node `randomUUID()` 生成。文字阶段 `mediaIds`/`permanentDeleteMediaIds` 非空返回 409 `MEDIA_NOT_READY`，单独 `confirmationToken` 返回 409 `CONFIRMATION_INVALID`，不静默忽略、不写 `entry_media`。（历史文字阶段规则；已由文末“2026-12-16 日记媒体绑定与显式替换”取代。）
 - 编辑按 `version` 校验，成功 `version+1`；墓碑、他人、未知资源 404；旧版本 409 `VERSION_CONFLICT`。删除在单事务内一条更新写 `deleted_at=now()`、`purge_after=now()+interval '30 days'`、`version+1` 和 `updated_at`，保留全部数据，不做物理删除。恢复要求作者、`deleted_at IS NOT NULL`、`purge_after > now()` 且版本一致；未删除 409 `ENTRY_NOT_DELETED`，`purge_after <= now()` 410 `PURGE_EXPIRED`，旧版本 409 `VERSION_CONFLICT`；30 天边界统一用数据库 `now()` 与 `>`/`<=`。
 - 幂等复用现有 `idempotency_keys` 表与 `(user_id,key)` 主键，不新增表、迁移或依赖。指纹为 HMAC-SHA256，输入为规范化的操作、目标、版本和实际内容；子密钥由 `ACCESS_TOKEN_KEY_BASE64` 经 HKDF-SHA256 按 `loveday-entry-idempotency:v1` 派生。业务写入、响应快照和幂等记录在同一事务完成；同键先取事务级 PostgreSQL advisory lock 再 `SELECT ... FOR UPDATE`，同键并发只写一次、只递增一次版本；失败回滚，不保留幂等记录或半成品。
 - 30 天内同键同请求重放原状态与响应（201/200/204 及响应体），不同请求 409 `IDEMPOTENCY_CONFLICT`；重放前仍校验当前作者与个人本访问资格，但不以当前版本、墓碑或到期状态拒绝原操作已产生的结果。成功结果保留 30 天（用户确认），`expires_at=now()+interval '30 days'`；超过后记录逻辑过期，下一次同键请求替换该行。物理清理和批量删除留给后续清理作业，本轮不新增作业。
@@ -449,6 +449,16 @@ docker run --rm -i --network none --read-only \
 用户确认将图片总像素上限从 100,000,000（1 亿）全局调整为 **40,000,000（4000 万，含等号允许）**，统一适用于所有支持的静态图片格式（JPEG、PNG、WebP、HEIC、HEIF）；单文件上限 20 MiB、单边上限 100,000 像素、正式图片输出上限 128 MiB（134,217,728 字节）、`PIXEL_LIMIT_EXCEEDED` 与 `OUTPUT_TOO_LARGE` 异步失败语义和现有提示文案保持不变。超过新总像素上限仍由 worker 异步最终失败，`status=FAILED`、`failureCode=PIXEL_LIMIT_EXCEEDED`，并立即且仅一次释放日常配额。
 
 依据（2026-12-16 隔离实测，原 `policy.xml`、当前生产命令、2 GiB 内存 / 1 GiB tmpfs / 2 CPU）：40 MP 的 RGB/RGBA 完整转码、`10000×4000`、`4000×10000`、`100000×400`、`400×100000` 以及缩略图路径全部通过；42/44 MP RGBA 单一样本通过，45 MP RGBA 起失败，50 MP RGB 通过但 60 MP RGB 失败。为留有余量选定 40,000,000。本决定取代本文件此前关于 100,000,000 总像素上限的现行规则；早期 100 MP 实验记录保留为历史。同步更新 `openapi.yaml`、`contracts/error-codes.yaml`、`API.md`、`ARCHITECTURE.md`、服务端常量、边界测试与相关文档。
+
+## 2026-12-16 日记媒体绑定与显式替换（M4-5 前置）
+
+用户确认本轮按现有契约实现日记创建/编辑的媒体绑定、显式替换/清空、移除最后引用入回收站、回收站配额与首次 413 确认流程，并返回真实 `MediaSummary`；回收站列表、恢复与 30 天到期物理清理拆分为后续切片，明确未实现。
+
+- 绑定：`POST /entries` 与 `PUT /entries/{id}` 的 `mediaIds` 保持最多 20 个唯一 UUID 并按数组顺序写入 `entry_media.position`。媒体必须属于当前上传人、同一日记本、处于保留期内且 `status=READY`；非 READY（非过期 RESERVED/PROCESSING/FAILED）返回 409 `MEDIA_NOT_READY`，不存在、跨本、非上传人、回收站条目、满 24 小时 RESERVED 或满 7 天未绑定 READY 返回 404 `NOT_FOUND`。媒体首次被任何条目引用时只在 `first_bound_at` 为空且无既有引用时写入一次；共享引用、幂等重放和重新绑定不改写。锁顺序为条目幂等 advisory lock → 回收站配额 advisory lock（仅替换）→ 日记本行 → 条目行 → 按 UUID 排序的媒体行；事务内复核权限、版本、归属与归档状态。
+- 显式替换：`replaceMedia` 缺省或 false 时 `mediaIds` 必须为空数组，保留原附件及顺序；非空 `mediaIds` 返回 400 `VALIDATION_ERROR`。只有 `replaceMedia=true` 才按 `mediaIds` 全量替换或清空。列表/详情/最近删除按条目内位置返回真实 `MediaSummary`；列表批量查询媒体关联，缩略图 URL 只在响应时签发且不进入幂等快照（快照中的 `thumbnailUrl` 为 null），重放返回原快照、不重新签发链接。
+- 回收站配额：移除引用时只有不再被任何条目（含 30 天墓碑）引用的媒体才处理；共享引用不回收。可放入回收站的媒体写入上传人 `media_recycle_bin`（保留 READY 状态与原对象，不递增媒体版本、不物理删除对象），日常配额不再计、回收站配额计入；回收站容量按未到期条目的原始 `size_bytes` 求和，恰好等于 10,737,418,240 字节允许，过期条目不计入逻辑用量但不提前物理删除。用户确认永久删除的受阻媒体不写回收站。
+- 首次 413 与确认：容量不足时不修改条目、关联、媒体或幂等快照，返回 413 `RECYCLE_BIN_QUOTA_EXCEEDED`，details 含原日记版本、10 GiB 上限、当前已用/剩余字节、15 分钟有效 `confirmationToken`、到期时间和按原顺序计算的受阻附件清单。新增迁移 `server/migrations/1797380000000_entry-media-recycle-confirmations.sql` 的 `entry_media_recycle_confirmations` 保存原编辑摘要、请求摘要、首次幂等键与确认挑战 24 小时；令牌由服务端密钥对挑战 UUID 计算 HMAC 派生，不存明文。同键同请求重放原 413 快照；同键不同请求返回 409 `IDEMPOTENCY_CONFLICT`。确认请求必须换新幂等键，保持原编辑内容与原版本，携带 `confirmationToken` 与 `permanentDeleteMediaIds`；令牌须未过期未使用、ID 全部来自令牌绑定的受阻清单且不在本次 `mediaIds` 中，并覆盖重新计算后仍放不下的全部附件，否则 409 `CONFIRMATION_INVALID` 且不产生部分删除。确认成功后令牌失效；确认永久删除的媒体转 `DELETING`、版本递增、停止相关处理任务并提交 `DELETE_MEDIA` 任务，请求内不访问对象存储。
+- 当前迁移已获批准并仅在一次性隔离 PostgreSQL 16 验证升级、回滚与再次升级；共享开发库与生产未应用。本切片未新增依赖、未改 `schema.sql`/历史迁移、未改既定错误码含义。历史上文及更早记录中“文字阶段拒绝 `mediaIds`”“回收站尚未实现”的表述保留为历史，以本节及 `ARCHITECTURE.md`/`API.md`/`DELIVERY.md` 的当前记录为准；回收站列表、恢复端点与到期清理 worker 仍待后续切片。
 
 ## 缺少可读原文的事项
 

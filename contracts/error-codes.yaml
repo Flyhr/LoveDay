@@ -88,9 +88,9 @@ codes:
     userAction: 先在原日记移除其他附件后再恢复
   MEDIA_NOT_READY:
     httpStatus: 409
-    meaning: 媒体尚未 READY，不能绑定或下载；文字阶段的 replaceMedia=true 编辑请求也返回此码。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定或签发下载 URL（NOT_FOUND），均不返回本码
+    meaning: 媒体尚未 READY，不能绑定或下载。已满 24 小时预留截止的 RESERVED 不能 complete（MEDIA_STATE_CONFLICT）或绑定（NOT_FOUND），已满 7 天未绑定期限的 READY 不能绑定或签发下载 URL（NOT_FOUND），均不返回本码
     retryable: true
-    userAction: 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体；文字阶段省略 replaceMedia 或传 false
+    userAction: 仅在保留期内轮询媒体状态，READY 后重试；已过截止时重新初始化或改选其他媒体
   MEDIA_IN_USE:
     httpStatus: 409
     meaning: 媒体已被日记引用，不能删除；包括引用日记已软删除、仍在 30 天墓碑期的情况
