@@ -88,6 +88,8 @@ export function applyIntegrationEnvironment(
   process.env.S3_BUCKET = 'loveday-test';
   process.env.S3_ACCESS_KEY = 'test-access-key';
   process.env.S3_SECRET_KEY = 'test-secret-key';
+  process.env.S3_DOWNLOAD_ACCESS_KEY = 'test-download-access';
+  process.env.S3_DOWNLOAD_SECRET_KEY = 'test-download-secret';
   process.env.LOG_LEVEL = 'silent';
 }
 

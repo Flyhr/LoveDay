@@ -115,6 +115,36 @@ describe('entry update schema', () => {
     ).toBe(false);
   });
 
+  it('requires replaceMedia=true to submit non-empty media ids', () => {
+    expect(
+      updateEntrySchema.safeParse({
+        ...validUpdate,
+        mediaIds: [mediaId],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateEntrySchema.safeParse({
+        ...validUpdate,
+        mediaIds: [mediaId],
+        replaceMedia: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      updateEntrySchema.safeParse({
+        ...validUpdate,
+        mediaIds: [mediaId],
+        replaceMedia: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      updateEntrySchema.safeParse({
+        ...validUpdate,
+        mediaIds: [],
+        replaceMedia: true,
+      }).success,
+    ).toBe(true);
+  });
+
   it('requires a confirmation token for permanent media deletion', () => {
     expect(
       updateEntrySchema.safeParse({
